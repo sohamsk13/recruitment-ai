@@ -1,0 +1,49 @@
+"""HTTP surface of the agent service."""
+
+import uuid
+
+from fastapi.testclient import TestClient
+
+from app.main import app
+from tests.conftest import RESUME
+
+client = TestClient(app)
+
+
+def test_health_reports_its_backends():
+    body = client.get("/health").json()
+    assert body["database"] == "up"
+    assert "embeddings" in body
+    assert body["llm"] in ("deterministic", "openai", "anthropic")
+
+
+def test_ingest_then_bundle_round_trip():
+    email = f"api-{uuid.uuid4().hex[:6]}@example.com"
+    response = client.post("/ingest", json={"text": RESUME, "filename": "api.txt", "email": email})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["evidence_count"] > 0
+
+    bundle = client.get(f"/candidates/{body['candidate_id']}").json()
+    assert bundle["candidate"]["email"] == email
+    assert bundle["documents"][0]["text"] == RESUME
+    assert any(item["evidence"] for item in bundle["other_evidence"])
+
+
+def test_ingest_rejects_a_too_short_resume():
+    response = client.post("/ingest", json={"text": "hi"})
+    assert response.status_code == 422
+
+
+def test_search_returns_cited_chunks():
+    body = client.get("/search", params={"q": "kafka event streaming", "k": 5}).json()
+    assert body["results"]
+    top = body["results"][0]
+    assert top["content"]
+    assert top["document_id"]
+    assert 0 <= top["score"] <= 1.01
+
+
+def test_integrity_endpoint_is_clean():
+    body = client.get("/integrity").json()
+    assert body["mismatched"] == 0

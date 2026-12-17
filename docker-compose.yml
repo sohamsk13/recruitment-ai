@@ -1,0 +1,54 @@
+# One command brings the whole platform up: postgres + pgvector, the FastAPI
+# intelligence service, the Node API and the recruiter cockpit.
+services:
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: attest
+      POSTGRES_PASSWORD: attest
+      POSTGRES_DB: attest
+    ports: ["5432:5432"]
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+      - ./db/migrations:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U attest -d attest"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  agents:
+    build:
+      context: .
+      dockerfile: services/agents/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://attest:attest@db:5432/attest
+      ATTEST_ORG_SLUG: northwind
+      ATTEST_LLM: ${ATTEST_LLM:-none}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+    depends_on:
+      db: { condition: service_healthy }
+    ports: ["8001:8001"]
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      DATABASE_URL: postgresql://attest:attest@db:5432/attest
+      AGENTS_URL: http://agents:8001
+      ATTEST_ORG_SLUG: northwind
+    depends_on:
+      db: { condition: service_healthy }
+      agents: { condition: service_started }
+    ports: ["8000:8000"]
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    depends_on: [api]
+    ports: ["5173:80"]
+
+volumes:
+  dbdata:

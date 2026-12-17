@@ -1,0 +1,28 @@
+# dependencies
+node_modules/
+
+# build output
+dist/
+*.tsbuildinfo
+vite.config.ts.timestamp-*
+
+# python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# local config and secrets: only the example file is published
+.env
+.env.*
+!.env.example
+
+# local databases and run artefacts
+pgdata/
+*.log
+*.pid
+
+# os noise
+.DS_Store
+Thumbs.db

@@ -1,0 +1,220 @@
+# Attest
+
+**Agentic recruiting where every claim is cited.**
+
+Most screening tools give a recruiter a number and a paragraph. Neither can be
+defended to a hiring manager, and neither survives a candidate asking "why?".
+Attest works the other way round: a job description becomes an editable
+competency graph, every candidate claim is stored as an exact quote plus the
+character span it came from, and the score is nothing but weighted coverage of
+those quotes. A citation that does not match its source is rejected by the
+database, not just by convention.
+
+![The dashboard](docs/screenshots/ui/01-dashboard.png)
+
+![The candidate workspace](docs/screenshots/ui/07-candidate.png)
+
+Every number on that screen opens its source span. The same view for a candidate with
+gaps says which must-have is missing and why:
+
+![Gap analysis for a weaker candidate](docs/screenshots/ui/07b-candidate-gaps.png)
+
+![The shortlist cockpit](docs/screenshots/ui/04-triage.png)
+
+The screen inventory comes from the product screenshots embedded in the source
+conversation (HireAI's semantic match view, Juicebox/PeopleGPT, CQAR's compare
+overlay, Recruitee's pipeline, a hiring analytics dashboard; those reference
+images are kept in `docs/screenshots/reference`). From them: a three-column
+candidate view with a donut score, score breakdown, skills overlap and a
+recommendation bar; a compare view with a top-pick callout and per-candidate
+coloured bars; a workflow canvas with a node card per agent step.
+
+The visual language was then rebuilt against one reference, "Ai Analytics
+Dashboard" by Yana Ivchak (`docs/screenshots/reference/boost-dashboard.jpg`):
+deep navy surfaces (`#162232` canvas, `#1B2434` cards, `#263049` hairlines), a
+28px page title under a 10.5px uppercase breadcrumb, 16px card radii with a
+hairline border and a soft inset highlight, a floating inset sidebar, metric
+tiles pairing a 30px number with a tinted icon tile, and one accent
+(iris `#7C8BFF`) for the product's own voice. Colour is kept for state: mint
+`#82E4A9` marks a cited claim, amber a thin one, rose a gap or a failed guard.
+`docs/design-reference.md` records the sampled palette, the type scale and the
+places where the reference and this product disagreed. Every screen is
+screenshotted in `docs/screenshots/ui`; the earlier light-theme sets are in
+`docs/screenshots/archive`.
+
+## The loop
+
+1. **Paste a JD.** It is analysed into competencies with must/nice verdicts,
+   weights and, for each one, the JD sentence it came from. The recruiter edits
+   weights before anything is scored. Unrealistic requirements are flagged
+   (a wish list of ten must-haves, a "junior" role asking for eight years).
+2. **Ingest resumes.** Text or upload. Section-aware parsing pulls out profile,
+   experience, projects, education and a claim per skill mention.
+3. **Screen.** An agent graph extracts claims, scores the pool against the
+   graph, and publishes a shortlist with per-candidate gap analysis.
+4. **Triage.** A keyboard-driven cockpit: ranked list on the left, evidence on
+   the right, one click from a claim to the highlighted line in the resume.
+   Shortlist / hold / reject, each with a reason code, each written to the audit
+   trail.
+
+![The requisition workspace and workflow canvas](docs/screenshots/ui/03-workspace.png)
+
+![The pipeline board](docs/screenshots/ui/05-pipeline.png)
+
+![Candidate comparison](docs/screenshots/ui/08-compare.png)
+
+![Analytics](docs/screenshots/ui/13-analytics.png)
+
+## The citation guarantee
+
+`evidence` rows store a `quote` and a `[start_offset, end_offset)` span into the
+document. A Postgres trigger checks, on insert and on update, that the quote is
+exactly the text at that span:
+
+```sql
+create or replace function evidence_guard() returns trigger language plpgsql as $$
+declare doc text;
+begin
+  select d.text into doc from documents d where d.id = new.document_id;
+  if not attest_span_ok(doc, new.quote, new.start_offset) then
+    raise exception 'evidence citation mismatch in document % at offset %',
+      new.document_id, new.start_offset;
+  end if;
+  return new;
+end $$;
+```
+
+`v_evidence_integrity` lists any row that no longer matches its document; the
+seed prints that count (currently **525 claims, 0 mismatched**) and a test
+asserts it stays empty. Fabricating a claim fails the insert.
+
+## How the score is computed
+
+For each competency, coverage is the best cited claim scaled by how strong the
+claim is:
+
+| claim lives in | weight |
+| --- | --- |
+| experience section | 1.00 |
+| projects section | 0.80 |
+| education / certifications | 0.65 |
+| skills list only | 0.40 |
+
+Coverage is multiplied by confidence (cue words like *led*, *designed*,
+*shipped* raise it; *familiar with*, *coursework*, *contributed to a project*
+lower it), and a small bonus rewards several independent claims.
+
+```
+score = 100 × Σ(weightᵢ × coverageᵢ) / Σ weightᵢ
+```
+
+Three things sit on top of that formula:
+
+- **Transferable credit, labelled.** If Kafka is unevidenced but RabbitMQ is not,
+  the candidate gets partial credit for Kafka marked `transferable` and shown as
+  "only adjacent evidence" in the UI. It is never presented as Kafka experience.
+- **A review flag, not a silent reject.** If fewer than half the must-haves are
+  evidenced, the candidate is flagged `blocked` and shown for human review. The
+  score is not capped and nobody is auto-rejected on a model output.
+- **Counterfactuals.** For each must-have gap: "would score 86.4 if Event-driven
+  architecture were evidenced". This is the line that makes a ranking arguable
+  instead of mysterious.
+
+## Architecture
+
+```
+React cockpit (Vite + TS + Tailwind)
+        │  /api  (REST + server-sent events)
+        ▼
+Node API (Fastify + TypeScript)          recruiter API, read models,
+        │                                 decisions, audit, SSE run stream
+        │  internal HTTP
+        ▼
+FastAPI service (Python)                  JD analysis, claim extraction,
+        │                                 scoring, embeddings, agent graph
+        ▼
+Postgres 16 + pgvector                    documents, evidence, chunks,
+                                          scores, runs, decisions, audit
+```
+
+Why two backends: the intelligence is Python (embeddings, extraction, scoring,
+the graph runner) and the recruiter-facing API is Node, which is where the SSE
+stream, the read models and the write path for decisions live. Node never
+reimplements scoring; FastAPI never serves the UI.
+
+**Embeddings** come from a local sentence transformer (`bge-small-en-v1.5`,
+384 dimensions) so search works with no API key. Retrieval is hybrid: cosine
+similarity from pgvector blended 75/25 with Postgres full-text rank.
+
+**The agent graph** (`services/agents/app/orchestrator.py`) is a small durable
+state machine, not a framework: nodes `plan → load_candidates → extract → score
+→ explain → finalize`, a checkpoint written after every node, an append-only
+step log with timings and attempt counts, retries with backoff, and a resume
+path that continues from the last completed node. `ATTEST_PAUSE_AFTER=extract`
+stops a run cleanly so the resume path can be demonstrated (and tested) for
+real.
+
+## Optional LLM layer
+
+No model key is required. When one is configured (`ATTEST_LLM=openai`), the
+model may propose extra competencies from the JD and write short rationales over
+the evidence bundle. Both outputs pass a gate: a proposed competency is dropped
+unless its quote exists verbatim in the JD, and the rationale prompt is given
+only cited evidence. `tests/test_llm_gate.py` proves the gate drops uncited
+output. The platform's claims do not depend on a model being right.
+
+## Running it
+
+```bash
+docker compose up --build -d      # postgres+pgvector, agents, api, web
+docker compose run --rm agents python -m seed.seed --reset
+open http://localhost:5173        # cockpit
+open http://localhost:8000/api/health
+```
+
+Without docker (what this repo was developed against):
+
+```bash
+make dev        # runs migrations, then agents :8001, api :8000, web :5173
+make seed
+```
+
+## Tests and evaluation
+
+```bash
+make test       # 41 pytest tests + 8 API tests
+make eval       # precision@5 against hand-labelled shortlists
+```
+
+```
+requisition                                         p@5  rank  top five
+Senior Backend Engineer - Payments Platform        0.80    24  Priya Nair, Lakshmi Narayanan, Divya Raghavan, Aishwarya Patil, Aditya Rane
+AI Engineer - Applied GenAI                        1.00    24  Siddharth Menon, Ananya Rao, Pooja Shetty, Ritika Bose, Rohan Kulkarni
+```
+
+The 24-candidate pool is synthetic and generated by `seed/candidates.py`; the
+golden labels are hand-written, not derived from the scores, so the number can
+actually go down when the ranking gets worse.
+
+## What is not built, and why
+
+| Deferred | Why |
+| --- | --- |
+| AI interviewer and coding assessment | Excluded by the brief. Building the rest of the loop properly was worth more than a half-working interview simulator. |
+| Offers, calendar-synced scheduling | The board, notes, interview feedback and interview memory are built; offer letters and calendar sync are not. |
+| Model-driven copilot chat | The copilot's tools are built and the routing is deterministic; handing the same tools to a model needs a key. |
+| Kafka, Neo4j, Redis, S3, Keycloak | A modular monolith is the right shape at this size; adding brokers before there is a consumer would be decoration. |
+| RBAC beyond a seeded recruiter | The audit trail and the tenant column are in place; real auth is a deployment concern, not a modelling one. |
+
+## Repository map
+
+```
+db/migrations/        schema, citation guards, views
+services/agents/      FastAPI: jd.py, extract.py, rank.py, embed.py, verify.py,
+                      copilot.py, orchestrator.py, pipeline.py, llm.py + 41 tests
+apps/api/             Fastify: recruiter API, SSE run stream, audit writes
+apps/web/             React cockpit: requisitions, workspace, triage, search, audit
+seed/                 24 synthetic candidates, two requisitions, golden labels
+scripts/              eval.py, dev.sh
+docs/features.md      the full feature list this was scoped from
+```

@@ -1,0 +1,403 @@
+import cors from "@fastify/cors";
+import Fastify, { type FastifyInstance } from "fastify";
+import { z } from "zod";
+
+import { agents } from "./agents.js";
+import { audit, DATABASE_URL, pool, row, rows } from "./db.js";
+import { registerExtended } from "./extended.js";
+
+const DEFAULT_ORG = process.env.ATTEST_ORG_SLUG ?? "northwind";
+const DEMO_ACTOR = process.env.ATTEST_RECRUITER_EMAIL ?? "asha.rao@northwind.example";
+
+type Org = { id: string; name: string };
+
+async function org(): Promise<Org> {
+  const found = await row<Org>("select id, name from organizations where slug = $1", [DEFAULT_ORG]);
+  if (!found) throw new Error(`organization ${DEFAULT_ORG} is not seeded`);
+  return found;
+}
+
+async function recruiter(): Promise<{ id: string; name: string; email: string; role: string }> {
+  const found = await row<{ id: string; name: string; email: string; role: string }>(
+    "select id, name, email, role from recruiters where email = $1",
+    [DEMO_ACTOR],
+  );
+  if (!found) throw new Error(`recruiter ${DEMO_ACTOR} is not seeded`);
+  return found;
+}
+
+const JOB_COLUMNS = `j.id, j.title, j.company, j.location, j.work_mode, j.seniority,
+  j.status, j.min_years, j.max_years, j.salary_min_lpa, j.salary_max_lpa,
+  j.raw_jd, j.created_at, j.analyzed_at`;
+
+export async function buildApp(): Promise<FastifyInstance> {
+  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
+  await app.register(cors, { origin: true });
+
+  app.setErrorHandler((error, _request, reply) => {
+    if (error instanceof z.ZodError) {
+      return reply.status(400).send({ error: "invalid request", issues: error.issues });
+    }
+    const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
+    reply.status(status).send({ error: error.message });
+  });
+
+  app.get("/api/health", async () => {
+    const database = await row<{ ok: number }>("select 1 as ok").then(() => "up").catch(() => "down");
+    let intelligence = "down";
+    try {
+      intelligence = (await agents.health()).status as string;
+    } catch {
+      intelligence = "down";
+    }
+    return { api: "up", database, intelligence, version: "1.0.0" };
+  });
+
+  app.get("/api/me", async () => {
+    const [organisation, person] = await Promise.all([org(), recruiter()]);
+    return { ...person, organization: organisation };
+  });
+
+  // ---------------------------------------------------------------- jobs
+  app.get("/api/jobs", async () => {
+    const organisation = await org();
+    return rows(
+      `select ${JOB_COLUMNS},
+         (select count(*) from competencies c where c.job_id = j.id)::int as competencies,
+         (select count(*) from competencies c where c.job_id = j.id and c.requirement = 'must')::int as musts,
+         (select count(*) from candidate_scores s where s.job_id = j.id)::int as scored,
+         (select count(*) from v_current_stage st
+            where st.job_id = j.id and st.stage = 'shortlisted')::int as shortlisted,
+         (select count(*) from v_latest_decisions d where d.job_id = j.id and d.decision = 'reject')::int as rejected,
+         (select round(avg(s.score), 1) from candidate_scores s where s.job_id = j.id) as avg_score,
+         (select count(*) from evidence e where e.org_id = j.org_id)::int as pool_claims
+       from jobs j where j.org_id = $1 order by j.created_at desc`,
+      [organisation.id],
+    );
+  });
+
+  const jobInput = z.object({
+    title: z.string().min(3),
+    company: z.string().min(1).default("Northwind Labs"),
+    location: z.string().optional(),
+    work_mode: z.enum(["onsite", "hybrid", "remote"]).optional(),
+    salary_min_lpa: z.number().optional(),
+    salary_max_lpa: z.number().optional(),
+    raw_jd: z.string().min(80),
+  });
+
+  app.post("/api/jobs", async (request, reply) => {
+    const input = jobInput.parse(request.body);
+    const [organisation, person] = await Promise.all([org(), recruiter()]);
+    const created = await row<{ id: string }>(
+      `insert into jobs (org_id, created_by, title, company, location, work_mode,
+                         salary_min_lpa, salary_max_lpa, raw_jd)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9) returning id`,
+      [organisation.id, person.id, input.title, input.company, input.location ?? null,
+       input.work_mode ?? null, input.salary_min_lpa ?? null, input.salary_max_lpa ?? null,
+       input.raw_jd],
+    );
+    await audit(organisation.id, `recruiter:${person.email}`, "job.create", "job",
+      created!.id, { title: input.title });
+    reply.status(201);
+    return { id: created!.id };
+  });
+
+  app.get("/api/jobs/:id", async (request) => {
+    const { id } = request.params as { id: string };
+    const job = await row(`select ${JOB_COLUMNS} from jobs j where j.id = $1`, [id]);
+    if (!job) throw Object.assign(new Error("job not found"), { statusCode: 404 });
+    const competencies = await rows(
+      `select id, slug, name, category, requirement, weight, rationale, jd_quote,
+              jd_start, jd_end
+       from competencies where job_id = $1
+       order by (requirement = 'must') desc, weight desc, name`,
+      [id],
+    );
+    const runs = await rows(
+      `select id, status, node, engine, steps, candidates_total, candidates_done,
+              tokens, cost_usd, error, started_at, finished_at, created_at
+       from agent_runs where job_id = $1 order by created_at desc limit 5`,
+      [id],
+    );
+    return { job, competencies, runs };
+  });
+
+  app.post("/api/jobs/:id/analyze", async (request) => {
+    const { id } = request.params as { id: string };
+    const organisation = await org();
+    const result = await agents.analyzeJob(id);
+    await audit(organisation.id, "agent:jd-analysis", "job.analyze", "job", id,
+      { competencies: (result.competencies as unknown[]).length });
+    return result;
+  });
+
+  app.patch("/api/competencies/:id", async (request) => {
+    const { id } = request.params as { id: string };
+    const input = z
+      .object({
+        weight: z.number().min(0.1).max(10).optional(),
+        requirement: z.enum(["must", "nice"]).optional(),
+      })
+      .refine((value) => value.weight !== undefined || value.requirement !== undefined, {
+        message: "nothing to update",
+      })
+      .parse(request.body);
+    const organisation = await org();
+    const updated = await row(
+      `update competencies set
+         weight = coalesce($2, weight),
+         requirement = coalesce($3, requirement)
+       where id = $1
+       returning id, job_id, slug, name, requirement, weight`,
+      [id, input.weight ?? null, input.requirement ?? null],
+    );
+    if (!updated) throw Object.assign(new Error("competency not found"), { statusCode: 404 });
+    await audit(organisation.id, `recruiter:${DEMO_ACTOR}`, "competency.update", "competency",
+      id, input);
+    return updated;
+  });
+
+  app.post("/api/competencies", async (request, reply) => {
+    const input = z
+      .object({
+        job_id: z.string().uuid(),
+        name: z.string().min(1),
+        slug: z.string().min(1),
+        category: z.string().default("other"),
+        requirement: z.enum(["must", "nice"]).default("must"),
+        weight: z.number().min(0.1).max(10).default(1),
+      })
+      .parse(request.body);
+    const organisation = await org();
+    const created = await row(
+      `insert into competencies (job_id, name, slug, category, requirement, weight, rationale)
+       values ($1, $2, $3, $4, $5, $6, 'Added by the recruiter')
+       on conflict (job_id, slug) do update set weight = excluded.weight,
+         requirement = excluded.requirement
+       returning id, job_id, slug, name, requirement, weight`,
+      [input.job_id, input.name, input.slug, input.category, input.requirement, input.weight],
+    );
+    await audit(organisation.id, `recruiter:${DEMO_ACTOR}`, "competency.create", "competency",
+      (created as { id: string }).id, input);
+    reply.status(201);
+    return created;
+  });
+
+  app.delete("/api/competencies/:id", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const organisation = await org();
+    await rows("delete from competencies where id = $1", [id]);
+    await audit(organisation.id, `recruiter:${DEMO_ACTOR}`, "competency.delete", "competency", id);
+    reply.status(204);
+    return null;
+  });
+
+  // ---------------------------------------------------------------- screening
+  app.get("/api/jobs/:id/ranked", async (request) => {
+    const { id } = request.params as { id: string };
+    return rows(
+      `select candidate_id, full_name, headline, location, years_experience, current_company,
+              score, rank, blocked, must_coverage, evidence_count, summary, coverage, gaps,
+              counterfactuals, decision, computed_at
+       from v_ranked_candidates where job_id = $1 order by rank nulls last`,
+      [id],
+    );
+  });
+
+  app.post("/api/jobs/:id/screen", async (request) => {
+    const { id } = request.params as { id: string };
+    const input = z.object({ candidate_ids: z.array(z.string().uuid()).optional() }).parse(request.body ?? {});
+    const organisation = await org();
+    const run = await agents.screen(id, input.candidate_ids);
+    await audit(organisation.id, "agent:screening", "run.create", "job", id,
+      { run_id: run.run_id });
+    return run;
+  });
+
+  app.get("/api/jobs/:id/rediscover", async (request) => {
+    const { id } = request.params as { id: string };
+    return agents.rediscover(id);
+  });
+
+  app.get("/api/runs/:id", async (request) => {
+    const { id } = request.params as { id: string };
+    const run = await row(
+      `select id, job_id, kind, status, node, engine, steps, checkpoint, candidates_total,
+              candidates_done, tokens, cost_usd, error, started_at, finished_at, created_at
+       from agent_runs where id = $1`,
+      [id],
+    );
+    if (!run) throw Object.assign(new Error("run not found"), { statusCode: 404 });
+    return run;
+  });
+
+  app.post("/api/runs/:id/resume", async (request) => {
+    const { id } = request.params as { id: string };
+    return agents.resumeRun(id);
+  });
+
+  app.get("/api/runs/:id/stream", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    reply.raw.writeHead(200, {
+      "content-type": "text/event-stream",
+      "cache-control": "no-cache, no-transform",
+      connection: "keep-alive",
+      "x-accel-buffering": "no",
+    });
+    let lastSteps = -1;
+    let lastDone = -1;
+    let closed = false;
+    const finish = () => {
+      if (!closed) {
+        closed = true;
+        clearInterval(timer);
+        reply.raw.end();
+      }
+    };
+    const timer = setInterval(async () => {
+      try {
+        const run = await row<Record<string, unknown>>(
+          `select id, status, node, steps, candidates_total, candidates_done, tokens,
+                  cost_usd, error, started_at, finished_at
+           from agent_runs where id = $1`,
+          [id],
+        );
+        if (!run) {
+          reply.raw.write(`event: error\ndata: {"error":"run not found"}\n\n`);
+          finish();
+          return;
+        }
+        const steps = (run.steps as unknown[]) ?? [];
+        const done = Number(run.candidates_done ?? 0);
+        if (steps.length !== lastSteps || done !== lastDone) {
+          lastSteps = steps.length;
+          lastDone = done;
+          reply.raw.write(`data: ${JSON.stringify({ type: "run", ...run })}\n\n`);
+        }
+        if (["succeeded", "failed", "paused"].includes(String(run.status))) finish();
+      } catch (error) {
+        reply.raw.write(`event: error\ndata: ${JSON.stringify({ error: String(error) })}\n\n`);
+        finish();
+      }
+    }, 400);
+    request.raw.on("close", () => {
+      closed = true;
+      clearInterval(timer);
+    });
+    return reply;
+  });
+
+  // ---------------------------------------------------------------- candidates
+  app.get("/api/candidates/:id", async (request) => {
+    const { id } = request.params as { id: string };
+    const { job_id: jobId } = request.query as { job_id?: string };
+    return agents.candidate(id, jobId);
+  });
+
+  app.post("/api/candidates", async (request, reply) => {
+    const input = z
+      .object({
+        text: z.string().min(80),
+        filename: z.string().optional(),
+        full_name: z.string().optional(),
+        email: z.string().email().optional(),
+      })
+      .parse(request.body);
+    const organisation = await org();
+    const result = await agents.ingest({ ...input, org_slug: DEFAULT_ORG });
+    await audit(organisation.id, `recruiter:${DEMO_ACTOR}`, "candidate.ingest", "candidate",
+      String(result.candidate_id), { evidence: result.evidence_count });
+    reply.status(201);
+    return result;
+  });
+
+  app.get("/api/search", async (request) => {
+    const { q, k } = request.query as { q?: string; k?: string };
+    if (!q || !q.trim()) throw Object.assign(new Error("query is required"), { statusCode: 422 });
+    return agents.search(q, Number(k ?? 8));
+  });
+
+  // ---------------------------------------------------------------- decisions
+  app.post("/api/jobs/:id/decisions", async (request, reply) => {
+    const { id } = request.params as { id: string };
+    const input = z
+      .object({
+        candidate_id: z.string().uuid(),
+        decision: z.enum(["shortlist", "hold", "reject"]),
+        reason_code: z.string().max(60).optional(),
+        note: z.string().max(2000).optional(),
+      })
+      .parse(request.body);
+    const [organisation, person] = await Promise.all([org(), recruiter()]);
+    const created = await row<{ id: string }>(
+      `insert into triage_decisions (org_id, job_id, candidate_id, recruiter_id, decision,
+                                     reason_code, note)
+       values ($1, $2, $3, $4, $5, $6, $7) returning id`,
+      [organisation.id, id, input.candidate_id, person.id, input.decision,
+       input.reason_code ?? null, input.note ?? null],
+    );
+    await audit(organisation.id, `recruiter:${person.email}`, `decision.${input.decision}`,
+      "candidate", input.candidate_id, { job_id: id, reason_code: input.reason_code ?? null });
+    reply.status(201);
+    return created;
+  });
+
+  app.get("/api/jobs/:id/decisions", async (request) => {
+    const { id } = request.params as { id: string };
+    return rows(
+      `select d.id, d.decision, d.reason_code, d.note, d.created_at,
+              c.full_name, r.name as recruiter
+       from triage_decisions d
+       join candidates c on c.id = d.candidate_id
+       left join recruiters r on r.id = d.recruiter_id
+       where d.job_id = $1 order by d.created_at desc limit 50`,
+      [id],
+    );
+  });
+
+  app.get("/api/audit", async (request) => {
+    const organisation = await org();
+    const { limit } = request.query as { limit?: string };
+    return rows(
+      `select a.id, a.actor, a.action, a.entity_type, a.entity_id, a.payload, a.created_at,
+              j.title as job_title
+       from audit_log a
+       left join jobs j on j.id = a.entity_id and a.entity_type = 'job'
+       where a.org_id = $1 order by a.created_at desc limit $2`,
+      [organisation.id, Math.min(Number(limit ?? 60), 200)],
+    );
+  });
+
+  app.get("/api/stats", async () => {
+    const organisation = await org();
+    const summary = await row(
+      `select
+         (select count(*) from candidates where org_id = $1)::int as candidates,
+         (select count(*) from evidence where org_id = $1)::int as claims,
+         (select count(*) from documents d join candidates c on c.id = d.candidate_id
+            where c.org_id = $1)::int as documents,
+         (select count(*) from document_chunks ch join candidates c on c.id = ch.candidate_id
+            where c.org_id = $1)::int as chunks,
+         (select count(*) from v_evidence_integrity)::int as mismatched_citations,
+         (select count(*) from agent_runs where org_id = $1)::int as runs,
+         (select coalesce(sum(tokens), 0) from agent_runs where org_id = $1)::int as tokens`,
+      [organisation.id],
+    );
+    const byStrength = await rows(
+      `select strength, count(*)::int as n from evidence where org_id = $1 group by strength
+       order by n desc`,
+      [organisation.id],
+    );
+    return { ...summary, by_strength: byStrength };
+  });
+
+  app.get("/api/status", async () => ({
+    database_url: DATABASE_URL.replace(/:[^:@/]+@/, ":***@"),
+    pool_total: pool.totalCount,
+  }));
+
+  await registerExtended(app);
+
+  return app;
+}

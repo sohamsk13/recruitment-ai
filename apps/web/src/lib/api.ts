@@ -1,0 +1,355 @@
+export type Job = {
+  id: string;
+  title: string;
+  company: string;
+  location: string | null;
+  work_mode: string | null;
+  seniority: string | null;
+  status: string;
+  min_years: string | null;
+  max_years: string | null;
+  salary_min_lpa: string | null;
+  salary_max_lpa: string | null;
+  raw_jd: string;
+  created_at: string;
+  analyzed_at: string | null;
+  competencies?: number;
+  musts?: number;
+  scored?: number;
+  shortlisted?: number;
+  rejected?: number;
+  avg_score?: string | null;
+  pool_claims?: number;
+};
+
+export type Competency = {
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  requirement: "must" | "nice";
+  weight: string;
+  rationale: string | null;
+  jd_quote: string | null;
+  jd_start: number | null;
+  jd_end: number | null;
+};
+
+export type Evidence = {
+  id: string;
+  slug: string;
+  quote: string;
+  start_offset: number;
+  end_offset: number;
+  section: string | null;
+  strength: "production" | "project" | "academic" | "mention";
+  confidence: string;
+  document_id: string;
+};
+
+export type Coverage = {
+  slug: string;
+  name: string;
+  requirement: "must" | "nice";
+  weight: number;
+  coverage: number;
+  status: "strong" | "partial" | "weak" | "missing" | "transferable";
+  strength: string | null;
+  evidence_ids: string[];
+  transferable_from: string | null;
+  points: number;
+};
+
+export type Gap = {
+  slug: string;
+  name: string;
+  requirement: "must" | "nice";
+  status: string;
+  weight: number;
+  transferable_from: string | null;
+};
+
+export type Counterfactual = {
+  slug: string;
+  name: string;
+  projected_score: number;
+  from_status: string;
+  would_take_rank?: number;
+};
+
+export type RankedCandidate = {
+  candidate_id: string;
+  full_name: string;
+  headline: string | null;
+  location: string | null;
+  years_experience: string | null;
+  current_company: string | null;
+  score: string;
+  rank: number | null;
+  blocked: boolean;
+  must_coverage: string;
+  evidence_count: number;
+  summary: string;
+  coverage: Coverage[];
+  gaps: Gap[];
+  counterfactuals: Counterfactual[];
+  decision: "shortlist" | "hold" | "reject" | null;
+  computed_at: string;
+};
+
+export type Step = {
+  node: string;
+  status: "succeeded" | "failed";
+  attempts: number;
+  ms: number;
+  note: string;
+};
+
+export type Run = {
+  id: string;
+  job_id: string;
+  status: "queued" | "running" | "succeeded" | "failed" | "paused";
+  node: string | null;
+  engine: string;
+  steps: Step[];
+  candidates_total: number;
+  candidates_done: number;
+  tokens: number;
+  cost_usd: string;
+  error: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+};
+
+export type Bundle = {
+  job_id: string | null;
+  candidate: {
+    id: string;
+    full_name: string;
+    email: string;
+    phone: string | null;
+    location: string | null;
+    headline: string | null;
+    years_experience: string | null;
+    current_company: string | null;
+  };
+  documents: { id: string; filename: string | null; text: string }[];
+  competencies: (Competency & { evidence: Evidence[] })[];
+  other_evidence: { slug: string; evidence: Evidence[] }[];
+  score: RankedCandidate | null;
+  flags: {
+    id: string;
+    kind: string;
+    severity: "low" | "medium" | "high";
+    summary: string;
+    document_id: string | null;
+    evidence_id: string | null;
+    start_offset: number | null;
+    end_offset: number | null;
+  }[];
+  notes: { id: string; author: string; body: string; created_at: string }[];
+  interviews: {
+    id: string;
+    scheduled_at: string;
+    duration_min: number;
+    mode: string;
+    interviewer: string;
+    status: string;
+    focus: string[];
+    feedback: { recommendation: string; notes: string; competencies: string[] } | null;
+  }[];
+  stage: string | null;
+  decisions: { decision: string; reason_code: string | null; note: string | null; created_at: string }[];
+};
+
+export type SearchHit = {
+  id: number;
+  candidate_id: string;
+  full_name: string;
+  headline: string | null;
+  location: string | null;
+  document_id: string;
+  section: string | null;
+  content: string;
+  start_offset: number;
+  end_offset: number;
+  score: number;
+  vector_score: string;
+  keyword_score: string;
+};
+
+// Where the Node API lives. In dev the Vite proxy forwards /api to :8000; on
+// Vercel the cockpit is a static bundle with no proxy, so VITE_API_URL points at
+// the deployed API instead (see docs/deploy.md).
+const API_BASE = (import.meta.env.VITE_API_URL ?? "/api").replace(/\/$/, "");
+
+export function apiUrl(path: string): string {
+  return `${API_BASE}${path}`;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await fetch(apiUrl(path), {
+    ...init,
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+  });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(body.error ?? `request failed: ${response.status}`);
+  }
+  if (response.status === 204) return undefined as T;
+  return (await response.json()) as T;
+}
+
+export const api = {
+  jobs: () => request<Job[]>("/jobs"),
+  job: (id: string) => request<{ job: Job; competencies: Competency[]; runs: Run[] }>(`/jobs/${id}`),
+  ranked: (id: string) => request<RankedCandidate[]>(`/jobs/${id}/ranked`),
+  analyze: (id: string) =>
+    request<{ competencies: Competency[]; warnings: string[]; llm: Record<string, unknown> }>(
+      `/jobs/${id}/analyze`,
+      { method: "POST" },
+    ),
+  updateCompetency: (id: string, body: { weight?: number; requirement?: "must" | "nice" }) =>
+    request<Competency>(`/competencies/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  removeCompetency: (id: string) => request<void>(`/competencies/${id}`, { method: "DELETE" }),
+  screen: (id: string) =>
+    request<{ run_id: string; status: string }>(`/jobs/${id}/screen`, {
+      method: "POST",
+      body: JSON.stringify({}),
+    }),
+  run: (id: string) => request<Run>(`/runs/${id}`),
+  resumeRun: (id: string) => request<Run>(`/runs/${id}/resume`, { method: "POST" }),
+  bundle: (candidateId: string, jobId: string) =>
+    request<Bundle>(`/candidates/${candidateId}?job_id=${jobId}`),
+  decide: (jobId: string, body: { candidate_id: string; decision: string; reason_code?: string; note?: string }) =>
+    request<{ id: string }>(`/jobs/${jobId}/decisions`, { method: "POST", body: JSON.stringify(body) }),
+  decisions: (jobId: string) =>
+    request<{ id: string; decision: string; reason_code: string; note: string; created_at: string; full_name: string; recruiter: string }[]>(
+      `/jobs/${jobId}/decisions`,
+    ),
+  search: (q: string) =>
+    request<{ query: string; backend: string; results: SearchHit[] }>(`/search?q=${encodeURIComponent(q)}&k=10`),
+  rediscover: (jobId: string) =>
+    request<{ candidates: { candidate_id: string; full_name: string; score: number; summary: string; gaps: Gap[] }[]; considered: number }>(
+      `/jobs/${jobId}/rediscover`,
+    ),
+  audit: () =>
+    request<{ id: number; actor: string; action: string; entity_type: string; entity_id: string; payload: Record<string, unknown>; created_at: string; job_title: string | null }[]>(
+      "/audit?limit=80",
+    ),
+  stats: () =>
+    request<{
+      candidates: number;
+      claims: number;
+      documents: number;
+      chunks: number;
+      mismatched_citations: number;
+      runs: number;
+      tokens: number;
+      by_strength: { strength: string; n: number }[];
+    }>("/stats"),
+  me: () => request<{ id: string; name: string; email: string; role: string; organization: { id: string; name: string } }>("/me"),
+};
+
+export type BoardCard = RankedCandidate & {
+  stage: string;
+  flag_count: number;
+  note_count: number;
+  stage_since: string;
+  coverage: Coverage[];
+  gaps: Gap[];
+};
+
+export type Flag = {
+  id: string;
+  candidate_id: string;
+  full_name: string;
+  kind: string;
+  severity: "low" | "medium" | "high";
+  summary: string;
+  document_id: string;
+  start_offset: number;
+  end_offset: number;
+  quote: string | null;
+};
+
+export const extended = {
+  dashboard: () =>
+    request<{
+      summary: {
+        open_jobs: number;
+        candidates: number;
+        claims: number;
+        flags: number;
+        shortlisted: number;
+        interviews: number;
+        runs: number;
+        mismatched: number;
+      };
+      funnel: { stage: string; n: number }[];
+      skills: { slug: string; candidates: number; production: number }[];
+      activity: { action: string; actor: string; entity_type: string; entity_id: string; created_at: string }[];
+      flags: { kind: string; n: number }[];
+    }>("/dashboard"),
+  pipeline: (jobId: string) =>
+    request<{ stages: string[]; board: BoardCard[] }>(`/jobs/${jobId}/pipeline`),
+  moveStage: (jobId: string, candidateId: string, stage: string) =>
+    request<{ ok: boolean }>(`/jobs/${jobId}/stage`, {
+      method: "POST",
+      body: JSON.stringify({ candidate_id: candidateId, stage }),
+    }),
+  addNote: (jobId: string, candidateId: string, body: string) =>
+    request<{ id: string }>(`/jobs/${jobId}/notes`, {
+      method: "POST",
+      body: JSON.stringify({ candidate_id: candidateId, body }),
+    }),
+  scheduleInterview: (jobId: string, body: Record<string, unknown>) =>
+    request<{ id: string }>(`/jobs/${jobId}/interviews`, { method: "POST", body: JSON.stringify(body) }),
+  interviews: (jobId: string) =>
+    request<
+      {
+        id: string;
+        scheduled_at: string;
+        mode: string;
+        interviewer: string;
+        status: string;
+        focus: string[];
+        feedback: { recommendation: string; notes: string; competencies: string[] } | null;
+        candidate_id: string;
+        full_name: string;
+      }[]
+    >(`/jobs/${jobId}/interviews`),
+  interviewFeedback: (id: string, body: Record<string, unknown>) =>
+    request<{ id: string }>(`/interviews/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  analytics: (jobId?: string) =>
+    request<{
+      funnel: { stage: string; n: number }[];
+      reasons: { reason: string; decision: string; n: number }[];
+      flags: { kind: string; severity: string; n: number }[];
+      skills: { slug: string; candidates: number; production: number }[];
+      scores: { bucket: number; n: number }[];
+      activity: { actor_kind: string; n: number }[];
+    }>(`/analytics${jobId ? `?job_id=${jobId}` : ""}`),
+  flags: (jobId: string) => request<Flag[]>(`/jobs/${jobId}/flags`),
+  verify: (jobId: string) => request<Record<string, unknown>>(`/jobs/${jobId}/verify`, { method: "POST" }),
+  similar: (candidateId: string) =>
+    request<{ candidates: { candidate_id: string; full_name: string; headline: string; content: string; similarity: number }[] }>(
+      `/candidates/${candidateId}/similar`,
+    ),
+  copilot: (q: string, jobId: string) =>
+    request<{
+      tool: string;
+      answer: string;
+      args: Record<string, unknown>;
+      engine: string;
+      rows: Record<string, unknown>[];
+      citations: { candidate_id: string; full_name: string; quote: string; document_id: string; start_offset: number; end_offset: number }[];
+    }>(`/copilot?q=${encodeURIComponent(q)}&job_id=${jobId}`),
+  bulk: (items: { text: string; filename?: string }[]) =>
+    request<{ ingested: number; results: { filename: string; ok: boolean; name?: string; claims?: number; duplicate?: boolean; error?: string }[] }>(
+      "/candidates/bulk",
+      { method: "POST", body: JSON.stringify({ items }) },
+    ),
+  deleteCandidate: (id: string) => request<void>(`/candidates/${id}`, { method: "DELETE" }),
+};

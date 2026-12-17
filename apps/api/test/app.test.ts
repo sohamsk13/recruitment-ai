@@ -1,0 +1,105 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { buildApp } from "../src/app.js";
+
+const app = await buildApp();
+let jobId = "";
+
+beforeAll(async () => {
+  const response = await app.inject({ method: "GET", url: "/api/jobs" });
+  const jobs = response.json() as { id: string; title: string }[];
+  jobId = jobs.find((job) => job.title.startsWith("Senior Backend"))!.id;
+});
+
+afterAll(async () => {
+  await app.close();
+});
+
+describe("attest api", () => {
+  it("reports the health of both services", async () => {
+    const body = (await app.inject({ url: "/api/health" })).json();
+    expect(body.database).toBe("up");
+    expect(body.intelligence).toBe("ok");
+  });
+
+  it("lists requisitions with pipeline counts", async () => {
+    const jobs = (await app.inject({ url: "/api/jobs" })).json() as Record<string, unknown>[];
+    expect(jobs.length).toBeGreaterThan(0);
+    const payments = jobs.find((job) => String(job.title).startsWith("Senior Backend"))!;
+    expect(Number(payments.competencies)).toBeGreaterThan(5);
+    expect(Number(payments.scored)).toBeGreaterThan(0);
+  });
+
+  it("keeps analytics, dashboard and pipeline agreeing on the shortlist count", async () => {
+    const analytics = (await app.inject({ url: "/api/analytics" })).json() as {
+      funnel: { stage: string; n: number }[];
+    };
+    const dashboard = (await app.inject({ url: "/api/dashboard" })).json() as {
+      summary: { shortlisted: number };
+    };
+    const pipeline = (await app.inject({ url: `/api/jobs/${jobId}/pipeline` })).json() as {
+      board: { stage: string }[];
+    };
+    const fromFunnel = analytics.funnel.find((row) => row.stage === "shortlisted")?.n ?? 0;
+    const fromBoard = pipeline.board.filter((card) => card.stage === "shortlisted").length;
+    expect(fromFunnel).toBeGreaterThan(0);
+    const jobs = (await app.inject({ url: "/api/jobs" })).json() as { id: string; shortlisted: number }[];
+    expect(dashboard.summary.shortlisted).toBe(fromFunnel);
+    expect(fromBoard).toBe(fromFunnel);
+    expect(jobs.find((job) => job.id === jobId)!.shortlisted).toBe(fromBoard);
+  });
+
+  it("returns the shortlist in rank order", async () => {
+    const rows = (await app.inject({ url: `/api/jobs/${jobId}/ranked` })).json() as { rank: number; score: string }[];
+    expect(rows.length).toBeGreaterThan(5);
+    const ranks = rows.map((row) => row.rank);
+    expect(ranks).toEqual([...ranks].sort((a, b) => a - b));
+    expect(Number(rows[0].score)).toBeGreaterThanOrEqual(Number(rows[1].score));
+  });
+
+  it("serves an evidence bundle whose quotes are real spans", async () => {
+    const rows = (await app.inject({ url: `/api/jobs/${jobId}/ranked` })).json() as { candidate_id: string }[];
+    const bundle = (await app.inject({ url: `/api/candidates/${rows[0].candidate_id}?job_id=${jobId}` })).json();
+    const text = bundle.documents[0].text as string;
+    const claims = bundle.competencies.flatMap((competency: { evidence: { quote: string; start_offset: number; end_offset: number }[] }) => competency.evidence);
+    expect(claims.length).toBeGreaterThan(3);
+    for (const claim of claims) {
+      expect(text.slice(claim.start_offset, claim.end_offset)).toBe(claim.quote);
+    }
+  });
+
+  it("refuses a weight outside the allowed range", async () => {
+    const job = (await app.inject({ url: `/api/jobs/${jobId}` })).json();
+    const competencyId = job.competencies[0].id;
+    const response = await app.inject({
+      method: "PATCH",
+      url: `/api/competencies/${competencyId}`,
+      payload: { weight: 42 },
+    });
+    expect(response.statusCode).toBe(400);
+  });
+
+  it("records a decision and writes it to the audit trail", async () => {
+    const rows = (await app.inject({ url: `/api/jobs/${jobId}/ranked` })).json() as { candidate_id: string; full_name: string }[];
+    const response = await app.inject({
+      method: "POST",
+      url: `/api/jobs/${jobId}/decisions`,
+      payload: { candidate_id: rows[1].candidate_id, decision: "hold", reason_code: "years_band" },
+    });
+    expect(response.statusCode).toBe(201);
+    const audit = (await app.inject({ url: "/api/audit" })).json() as { action: string }[];
+    expect(audit.some((entry) => entry.action === "decision.hold")).toBe(true);
+  });
+
+  it("returns cited chunks for a semantic query", async () => {
+    const body = (await app.inject({ url: "/api/search?q=kafka%20event%20streaming&k=5" })).json();
+    expect(body.results.length).toBeGreaterThan(0);
+    expect(body.results[0].content.length).toBeGreaterThan(20);
+    expect(body.results[0].document_id).toBeTruthy();
+  });
+
+  it("rejects an empty search", async () => {
+    const response = await app.inject({ url: "/api/search?q=" });
+    expect(response.statusCode).toBe(422);
+  });
+});

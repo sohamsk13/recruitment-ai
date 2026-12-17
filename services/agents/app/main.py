@@ -1,0 +1,190 @@
+"""FastAPI service: the intelligence layer.
+
+Node owns the recruiter-facing API and the read models. This service owns JD
+analysis, resume ingestion, the screening graph and semantic retrieval."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import BackgroundTasks, FastAPI, HTTPException
+from pydantic import BaseModel, Field
+
+from . import copilot, db, embed, llm, orchestrator, pipeline, verify
+
+app = FastAPI(title="Attest agent service", version="1.0.0")
+
+
+class IngestRequest(BaseModel):
+    text: str = Field(min_length=80)
+    filename: str | None = None
+    kind: str = "resume"
+    full_name: str | None = None
+    email: str | None = None
+    phone: str | None = None
+    location: str | None = None
+    headline: str | None = None
+    current_company: str | None = None
+    current_title: str | None = None
+    years_experience: float | None = None
+    expected_ctc_lpa: float | None = None
+
+
+class ScreenRequest(BaseModel):
+    job_id: str
+    candidate_ids: list[str] | None = None
+
+
+class RediscoverRequest(BaseModel):
+    job_id: str
+
+
+@app.get("/health")
+def health() -> dict[str, Any]:
+    try:
+        db.fetch_one("select 1 as ok")
+        database = "up"
+    except Exception as error:  # noqa: BLE001
+        database = f"down: {error}"
+    return {
+        "status": "ok" if database == "up" else "degraded",
+        "database": database,
+        "embeddings": embed.backend(),
+        "llm": llm.provider().name,
+    }
+
+
+@app.post("/ingest")
+def ingest(request: IngestRequest) -> dict[str, Any]:
+    try:
+        return pipeline.ingest_candidate(request.model_dump(exclude_none=True))
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+
+
+@app.post("/jobs/{job_id}/analyze")
+def analyze(job_id: str) -> dict[str, Any]:
+    try:
+        return pipeline.analyze_job(job_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.post("/screen")
+def screen(request: ScreenRequest, tasks: BackgroundTasks) -> dict[str, Any]:
+    try:
+        run_id = orchestrator.create_run(request.job_id, request.candidate_ids)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+    tasks.add_task(_run_safely, run_id)
+    return {"run_id": run_id, "status": "queued"}
+
+
+@app.post("/runs/{run_id}/resume")
+def resume(run_id: str, tasks: BackgroundTasks) -> dict[str, Any]:
+    run = db.fetch_one("select id, status from agent_runs where id = %s", (run_id,))
+    if not run:
+        raise HTTPException(status_code=404, detail="run not found")
+    if run["status"] not in ("paused", "failed"):
+        raise HTTPException(status_code=409,
+                            detail=f"run is {run['status']}, nothing to resume")
+    tasks.add_task(_run_safely, run_id, True)
+    return {"run_id": run_id, "status": "resuming"}
+
+
+def _run_safely(run_id: str, resume: bool = False) -> None:
+    try:
+        orchestrator.execute(run_id, resume=resume)
+    except Exception:  # noqa: BLE001 - the run row already carries the error
+        pass
+
+
+@app.get("/runs/{run_id}")
+def get_run(run_id: str) -> dict[str, Any]:
+    run = db.fetch_one("select * from agent_runs where id = %s", (run_id,))
+    if not run:
+        raise HTTPException(status_code=404, detail="run not found")
+    return run
+
+
+@app.get("/candidates/{candidate_id}")
+def get_candidate(candidate_id: str, job_id: str | None = None) -> dict[str, Any]:
+    try:
+        return pipeline.candidate_bundle(candidate_id, job_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.post("/rediscover")
+def rediscover(request: RediscoverRequest) -> dict[str, Any]:
+    """Silver medallists: everyone this team already rejected elsewhere,
+    re-ranked against the new requisition without touching the live shortlist."""
+    rows = db.fetch_all(
+        """select distinct candidate_id from triage_decisions
+           where decision = 'reject' and job_id <> %s""",
+        (request.job_id,),
+    )
+    ids = [row["candidate_id"] for row in rows]
+    if not ids:
+        return {"candidates": [], "considered": 0}
+    ranked = pipeline.compute_scores(request.job_id, ids)
+    candidates = db.fetch_all(
+        """select id, full_name, headline, location, years_experience from candidates
+           where id = any(%s)""",
+        (ids,),
+    )
+    lookup = {row["id"]: row for row in candidates}
+    out = []
+    for result in ranked[:10]:
+        person = lookup.get(result["candidate_id"], {})
+        out.append({
+            "candidate_id": result["candidate_id"],
+            "full_name": person.get("full_name"),
+            "headline": person.get("headline"),
+            "location": person.get("location"),
+            "years_experience": float(person["years_experience"]) if person.get("years_experience") else None,
+            "score": result["score"],
+            "rank": result["rank"],
+            "summary": result["summary"],
+            "gaps": result["gaps"][:3],
+        })
+    return {"candidates": out, "considered": len(ids)}
+
+
+@app.post("/jobs/{job_id}/verify")
+def run_verification(job_id: str) -> dict[str, Any]:
+    try:
+        return verify.verify_job(job_id)
+    except LookupError as error:
+        raise HTTPException(status_code=404, detail=str(error)) from error
+
+
+@app.get("/candidates/{candidate_id}/similar")
+def similar(candidate_id: str, k: int = 5) -> dict[str, Any]:
+    return {"candidates": verify.similar_candidates(candidate_id, min(k, 10))}
+
+
+@app.get("/copilot")
+def ask(q: str, job_id: str) -> dict[str, Any]:
+    if not q.strip():
+        raise HTTPException(status_code=422, detail="question is empty")
+    result = copilot.answer(q, job_id)
+    result["engine"] = llm.provider().name
+    return result
+
+
+@app.get("/search")
+def search(q: str, k: int = 10) -> dict[str, Any]:
+    if not q.strip():
+        raise HTTPException(status_code=422, detail="query is empty")
+    return {"query": q, "backend": embed.backend(), "results": embed.search(q, min(k, 25))}
+
+
+@app.get("/integrity")
+def integrity() -> dict[str, Any]:
+    row = db.fetch_one(
+        """select count(*) as total,
+                  (select count(*) from v_evidence_integrity) as mismatched
+           from evidence"""
+    )
+    return {"evidence_rows": row["total"], "mismatched": row["mismatched"]}

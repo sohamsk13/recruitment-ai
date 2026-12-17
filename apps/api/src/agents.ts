@@ -1,0 +1,48 @@
+/** Thin client for the FastAPI intelligence service. Node never reimplements
+ * extraction or scoring; it owns the recruiter-facing API and the read models. */
+
+const AGENTS_URL = process.env.AGENTS_URL ?? "http://127.0.0.1:8001";
+
+async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const response = await fetch(`${AGENTS_URL}${path}`, {
+    ...init,
+    headers: { "content-type": "application/json", ...(init.headers ?? {}) },
+  });
+  const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
+  if (!response.ok) {
+    const detail = typeof body.detail === "string" ? body.detail : `agent service ${response.status}`;
+    throw new Error(detail);
+  }
+  return body as T;
+}
+
+export const agents = {
+  health: () => call<Record<string, unknown>>("/health"),
+  analyzeJob: (jobId: string) => call<Record<string, unknown>>(`/jobs/${jobId}/analyze`, { method: "POST" }),
+  ingest: (payload: Record<string, unknown>) =>
+    call<Record<string, unknown>>("/ingest", { method: "POST", body: JSON.stringify(payload) }),
+  screen: (jobId: string, candidateIds?: string[]) =>
+    call<{ run_id: string; status: string }>("/screen", {
+      method: "POST",
+      body: JSON.stringify({ job_id: jobId, candidate_ids: candidateIds }),
+    }),
+  resumeRun: (runId: string) =>
+    call<Record<string, unknown>>(`/runs/${runId}/resume`, { method: "POST" }),
+  candidate: (candidateId: string, jobId?: string) =>
+    call<Record<string, unknown>>(
+      `/candidates/${candidateId}${jobId ? `?job_id=${jobId}` : ""}`,
+    ),
+  search: (query: string, k = 8) =>
+    call<Record<string, unknown>>(`/search?q=${encodeURIComponent(query)}&k=${k}`),
+  similar: (candidateId: string) =>
+    call<Record<string, unknown>>(`/candidates/${candidateId}/similar`),
+  copilot: (query: string, jobId: string) =>
+    call<Record<string, unknown>>(`/copilot?q=${encodeURIComponent(query)}&job_id=${jobId}`),
+  verify: (jobId: string) =>
+    call<Record<string, unknown>>(`/jobs/${jobId}/verify`, { method: "POST" }),
+  rediscover: (jobId: string) =>
+    call<Record<string, unknown>>("/rediscover", {
+      method: "POST",
+      body: JSON.stringify({ job_id: jobId }),
+    }),
+};

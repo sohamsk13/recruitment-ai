@@ -1,0 +1,37 @@
+@import "@fontsource-variable/inter";
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root { color-scheme: dark; }
+
+html, body, #root { height: 100%; }
+
+body {
+  @apply bg-ink-950 text-mist-100 font-sans antialiased;
+  font-feature-settings: "cv02", "cv03", "cv04", "ss01";
+}
+
+::selection { background: rgba(124, 139, 255, 0.28); }
+
+*::-webkit-scrollbar { width: 10px; height: 10px; }
+*::-webkit-scrollbar-thumb { background: #2A3550; border-radius: 8px; border: 2px solid #162232; }
+*::-webkit-scrollbar-track { background: transparent; }
+
+@layer components {
+  .panel { @apply bg-ink-900 border border-ink-700 rounded-card shadow-panel; }
+  .chip { @apply inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-2xs font-medium; }
+  .btn { @apply inline-flex items-center gap-1.5 rounded-control border border-ink-700 bg-ink-850 px-2.5 py-1.5 text-xs font-medium text-mist-400 transition hover:border-ink-600 hover:bg-ink-800 hover:text-mist-100 disabled:opacity-40 disabled:hover:bg-ink-850; }
+  .btn-primary { @apply border-iris-500 bg-iris-500 text-white hover:border-iris-600 hover:bg-iris-600 hover:text-white; }
+  .btn-ghost { @apply border-transparent bg-transparent text-mist-400 hover:bg-ink-850 hover:text-mist-100; }
+  .kbd { @apply rounded-md border border-ink-600 bg-ink-850 px-1.5 py-0.5 font-mono text-[10px] text-mist-500; }
+  .canvas-grid {
+    background-image: radial-gradient(circle, #253047 1px, transparent 1px);
+    background-size: 18px 18px;
+  }
+  .mono-num { font-variant-numeric: tabular-nums; }
+  .label { @apply text-3xs uppercase tracking-[0.08em] text-mist-600; }
+  .tile { @apply grid h-8 w-8 shrink-0 place-items-center rounded-tile bg-[#3A3F8F] text-white; }
+  .metric-value { @apply mono-num text-metric font-semibold tracking-tight text-mist-100; }
+  .badge-good { @apply inline-flex items-center gap-1 rounded-lg bg-mint px-2 py-0.5 text-2xs font-semibold text-mint-ink; }
+}
