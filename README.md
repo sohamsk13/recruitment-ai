@@ -1,6 +1,7 @@
-# Attest
+# Recruitment AI
 
-**Agentic recruiting where every claim is cited.**
+**Agentic recruiting where every claim is cited.** (The code, the images and the
+internal names still say Attest; that was the working name.)
 
 Most screening tools give a recruiter a number and a paragraph. Neither can be
 defended to a hiring manager, and neither survives a candidate asking "why?".
@@ -21,16 +22,16 @@ gaps says which must-have is missing and why:
 
 ![The shortlist cockpit](docs/screenshots/ui/04-triage.png)
 
-The screen inventory comes from the product screenshots embedded in the source
-conversation (HireAI's semantic match view, Juicebox/PeopleGPT, CQAR's compare
-overlay, Recruitee's pipeline, a hiring analytics dashboard; those reference
-images are kept in `docs/screenshots/reference`). From them: a three-column
-candidate view with a donut score, score breakdown, skills overlap and a
-recommendation bar; a compare view with a top-pick callout and per-candidate
-coloured bars; a workflow canvas with a node card per agent step.
+The screen inventory came from product screenshots shared as inspiration
+(HireAI's semantic match view, Juicebox/PeopleGPT, CQAR's compare overlay,
+Recruitee's pipeline, a hiring analytics dashboard). Those images are other
+products' work, so they are not in this repository; what they produced is: a
+three-column candidate view with a donut score, score breakdown, skills overlap
+and a recommendation bar; a compare view with a top-pick callout and
+per-candidate coloured bars; a workflow canvas with a node card per agent step.
 
 The visual language was then rebuilt against one reference, "Ai Analytics
-Dashboard" by Yana Ivchak (`docs/screenshots/reference/boost-dashboard.jpg`):
+Dashboard" by Yana Ivchak on Dribbble:
 deep navy surfaces (`#162232` canvas, `#1B2434` cards, `#263049` hairlines), a
 28px page title under a 10.5px uppercase breadcrumb, 16px card radii with a
 hairline border and a soft inset highlight, a floating inset sidebar, metric
@@ -211,6 +212,16 @@ that is verified.
 Render free instances, Postgres with pgvector on Neon or Supabase. Free tier
 throughout, including what each free tier actually costs in cold starts, memory
 and storage.
+
+### The hosted demo is read-only, and there is no authentication
+
+There is no login. Every visitor to a hosted instance is the same seeded
+recruiter, and the API accepts writes: ingest, triage decisions, stage moves,
+erase. That is fine over the synthetic pool and unacceptable for real people, so
+a hosted instance runs with `ATTEST_READ_ONLY=1`, which makes the API answer 403
+to every write while the screens, scores and evidence stay browsable. Treat a
+shared demo as read-only over synthetic candidates only, and never point any
+instance at real candidate data or upload a real resume to it.
 
 ## Tests and evaluation
 

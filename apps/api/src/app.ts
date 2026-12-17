@@ -34,6 +34,20 @@ export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
   await app.register(cors, { origin: true });
 
+  // A hosted demo has no authentication, so the first live URL is read-only:
+  // anyone may look at the screens, scores and evidence, nobody may change them.
+  // Writes are refused before any route sees them.
+  const readOnly = /^(1|true|yes)$/i.test(process.env.ATTEST_READ_ONLY ?? "");
+  if (readOnly) {
+    app.addHook("onRequest", async (request, reply) => {
+      if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return;
+      return reply.status(403).send({
+        error:
+          "this instance is a read-only demo over synthetic candidates; writes are disabled",
+      });
+    });
+  }
+
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof z.ZodError) {
       return reply.status(400).send({ error: "invalid request", issues: error.issues });

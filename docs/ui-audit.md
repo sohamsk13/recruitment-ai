@@ -1,6 +1,6 @@
 # UI audit against the reference images
 
-Every image in the shared ChatGPT conversation (16 images, `docs/screenshots/reference/`) read
+Every image in the shared ChatGPT conversation (16 images, not copied into this repository) read
 one by one, the interface elements and implied features listed flat, and each checked against the
 build. Marks: **built** = working screen and API, **partial** = the capability exists but the
 screen does not show all of it, **missing** = not built, with the reason in one line.

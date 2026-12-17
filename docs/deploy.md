@@ -106,7 +106,12 @@ Environment:
 DATABASE_URL=postgresql://...neon.tech/attest?sslmode=require
 AGENTS_URL=https://<the agents service>.onrender.com
 ATTEST_ORG_SLUG=northwind
+ATTEST_READ_ONLY=1
 ```
+
+`ATTEST_READ_ONLY=1` is what makes the public demo safe: the API answers 403 to
+every write (ingest, triage, stage moves, erase) and serves reads only. There is
+no authentication, so without it anyone with the URL can change the pool.
 
 The API reflects the caller's origin (`origin: true` in `@fastify/cors`), so the
 Vercel domain needs no allow-list. That is fine for a demo and wrong for

@@ -1,8 +1,8 @@
 # Design reference: what the new UI is modelled on
 
 Reference: "Ai Analytics Dashboard" by Yana Ivchak on Dribbble, shared by the user on 17 Dec.
-Local copy: `docs/screenshots/reference/boost-dashboard.jpg` (3200x2400). Sampled values below are
-taken from that file, not from memory.
+The image itself is not in this repository (it is someone else's work); the values below were
+sampled from it at 3200x2400 when the UI was rebuilt, not written from memory.
 
 ## Palette (sampled)
 

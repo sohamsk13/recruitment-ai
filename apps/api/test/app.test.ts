@@ -103,3 +103,28 @@ describe("attest api", () => {
     expect(response.statusCode).toBe(422);
   });
 });
+
+describe("read-only demo", () => {
+  it("refuses every write when ATTEST_READ_ONLY is set, and still serves reads", async () => {
+    const previous = process.env.ATTEST_READ_ONLY;
+    process.env.ATTEST_READ_ONLY = "1";
+    const demo = await buildApp();
+    try {
+      const blocked = await demo.inject({
+        method: "POST",
+        url: "/api/jobs",
+        payload: { title: "should never be created" },
+      });
+      expect(blocked.statusCode).toBe(403);
+      expect(String((blocked.json() as { error: string }).error)).toContain("read-only");
+
+      const readable = await demo.inject({ url: "/api/jobs" });
+      expect(readable.statusCode).toBe(200);
+      expect((readable.json() as unknown[]).length).toBeGreaterThan(0);
+    } finally {
+      await demo.close();
+      if (previous === undefined) delete process.env.ATTEST_READ_ONLY;
+      else process.env.ATTEST_READ_ONLY = previous;
+    }
+  });
+});
