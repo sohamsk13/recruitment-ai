@@ -88,6 +88,10 @@ analysis) and a Render web service has a public URL, so it refuses every write
 whenever it looks hosted: Render sets `RENDER=true`, and the blueprint sets
 `ATTEST_READ_ONLY=1` as well. `/health` reports `read_only: true`.
 
+The image reads `PORT` and falls back to 8001, because hosted platforms inject
+their own port and health-check it. A hardcoded port fails that check while the
+app itself looks healthy, which is a confusing way to lose an afternoon.
+
 Memory: the service measured 197 MB resident with the embedding model loaded and
 no requests in flight. 512 MB holds it; 0.1 CPU is what makes the first semantic
 search after a cold start slow.
