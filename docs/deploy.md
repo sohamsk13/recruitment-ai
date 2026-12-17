@@ -1,15 +1,15 @@
 # Deploying Attest on free tiers
 
-The pieces, where each one goes, and what the free tier actually costs you. The
-commands here were not run against the hosts (no accounts exist for this
-project); the local clone-and-run path in the README is the one exercised end to
-end.
+The pieces, where each one goes, and what the free tier actually costs you. This
+path was run end to end on 17 Dec 2026: Neon Free for the database, two Render
+free web services, and the cockpit as a Render static site. The live demo is
+read-only on both services and serves the synthetic pool.
 
 ## Four pieces, not three
 
 | Piece | What it is | Where it goes | Free? |
 | --- | --- | --- | --- |
-| Cockpit | static Vite build (`apps/web`) | Vercel Hobby | yes |
+| Cockpit | static Vite build (`apps/web`) | Render static site (free) | yes |
 | Node API | Fastify read models, decisions, SSE (`apps/api`) | Render free web service, Docker | yes |
 | Agents | FastAPI: JD analysis, extraction, scoring, embeddings (`services/agents`) | Render free web service, Docker | yes |
 | Database | Postgres 16 + pgvector | Neon Free, or Supabase Free | yes |
@@ -28,8 +28,9 @@ not a config change.
 - **Supabase Free**: 500 MB database, 2 active projects, and a project that sees
   little activity for a week is paused until you restore it. `pgvector` is
   included.
-- **Vercel Hobby**: free static hosting with usage caps. Vercel's terms say what
-  a Hobby account may host; read them before pointing a work project at it.
+- **Render static site**: free for the cockpit's build, 100 GB of bandwidth a
+  month. Deep links need a rewrite rule (section 5); without one every client
+  route except `/` is a 404.
 - **Not free any more**: Hugging Face Docker Spaces (a paid plan is required to
   create one). **Cloud Run** works out cheap but needs a Google Cloud billing
   account with a card on file, so it is not a no-card free tier.
@@ -96,8 +97,11 @@ Memory: the service measured 197 MB resident with the embedding model loaded and
 no requests in flight. 512 MB holds it; 0.1 CPU is what makes the first semantic
 search after a cold start slow.
 
-`render.yaml` in the repository root is a blueprint for both services. It has
-not been run.
+`render.yaml` in the repository root is a blueprint for all three services,
+including the cockpit and its rewrite. The two web services were created from it;
+the static site in the live deployment was created by hand first, so treat the
+blueprint's static entry as the reproducible form of that setup rather than a
+description of how the live one was made.
 
 ### 4. Node API on Render
 
@@ -126,25 +130,44 @@ production, and only unlocks writes locally. `/api/health` reports
 `read_only: true`, which is the quickest way to confirm a deployment.
 
 The API reflects the caller's origin (`origin: true` in `@fastify/cors`), so the
-Vercel domain needs no allow-list. That is fine for a demo and wrong for
-anything real; tighten it to the cockpit's origin before it holds real data.
+cockpit needs no allow-list, and a preflight from the cockpit's origin answers
+204 with that origin echoed back. That is fine for a demo and wrong for anything
+real; tighten it to the cockpit's exact origin before it holds real data.
 
-### 5. Cockpit on Vercel
+Render appends a suffix to a name that is already taken, so the API's host is
+not necessarily `attest-api.onrender.com`. Read the real host off the service
+page before you set `VITE_API_URL`.
 
-Import the repository, then:
+### 5. Cockpit as a Render static site
+
+New > Static Site, same repository:
 
 | Setting | Value |
 | --- | --- |
 | Root directory | `apps/web` |
-| Framework | Vite (already in `apps/web/vercel.json`) |
-| Build command | `npm run build` |
-| Output directory | `dist` |
+| Build command | `npm install && npm run build` |
+| Publish directory | `dist` |
 | Environment variable | `VITE_API_URL=https://<the api service>.onrender.com/api` |
 
-`VITE_API_URL` is read at build time, so set it before the first deploy.
-Client-side routes fall back to `index.html` through the rewrite in
-`apps/web/vercel.json`. In development the variable stays unset and the Vite
-proxy sends `/api` to `127.0.0.1:8000`.
+`VITE_API_URL` is read at build time, so set it before the first build. Changing
+it needs a rebuild with the cache cleared, not just a restart.
+
+The cockpit is a single-page app, so add one rewrite under Settings > Redirects
+and Rewrites, or the API equivalent:
+
+```bash
+curl -X PUT "https://api.render.com/v1/services/$STATIC_SITE_ID/routes" \
+  -H "Authorization: Bearer $RENDER_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d '[{"type":"rewrite","source":"/*","destination":"/index.html"}]'
+```
+
+Without it `/`, `/candidates` and every `/candidates/:id` link answer 200 with
+the host's own "Not Found" page, because the host looks for a file at that path
+and the router never gets to run. Check a deep link, not just the home page.
+
+In development the variable stays unset and the Vite proxy sends `/api` to
+`127.0.0.1:8000`.
 
 ## What will feel bad, and what is not free
 
