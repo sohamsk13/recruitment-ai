@@ -33,6 +33,10 @@ services:
         sync: false
       - key: ATTEST_ORG_SLUG
         value: northwind
+      # Belt and braces: the API is read-only whenever NODE_ENV=production, which
+      # the image sets. This makes the intent visible in the dashboard as well.
+      - key: ATTEST_READ_ONLY
+        value: "1"
       - key: AGENTS_URL
         fromService:
           type: web

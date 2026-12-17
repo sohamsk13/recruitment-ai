@@ -34,10 +34,19 @@ export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
   await app.register(cors, { origin: true });
 
-  // A hosted demo has no authentication, so the first live URL is read-only:
-  // anyone may look at the screens, scores and evidence, nobody may change them.
+  // There is no authentication, so the write path is closed by default wherever
+  // this runs as a service. Hosted means NODE_ENV=production, which the image
+  // sets: a hosted instance is read-only and cannot be unlocked from the
+  // environment. Local development can opt in or out with ATTEST_READ_ONLY.
   // Writes are refused before any route sees them.
-  const readOnly = /^(1|true|yes)$/i.test(process.env.ATTEST_READ_ONLY ?? "");
+  const hosted = process.env.NODE_ENV === "production";
+  const flag = (process.env.ATTEST_READ_ONLY ?? "").toLowerCase();
+  const readOnly = hosted || /^(1|true|yes)$/.test(flag);
+  if (hosted && /^(0|false|no)$/.test(flag)) {
+    app.log.warn(
+      "ATTEST_READ_ONLY=0 ignored: a hosted instance is always read-only, because it has no authentication",
+    );
+  }
   if (readOnly) {
     app.addHook("onRequest", async (request, reply) => {
       if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return;
@@ -64,7 +73,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     } catch {
       intelligence = "down";
     }
-    return { api: "up", database, intelligence, version: "1.0.0" };
+    return { api: "up", database, intelligence, version: "1.0.0", read_only: readOnly };
   });
 
   app.get("/api/me", async () => {

@@ -128,3 +128,72 @@ describe("read-only demo", () => {
     }
   });
 });
+
+async function withEnv<T>(overrides: Record<string, string | undefined>, run: () => Promise<T>): Promise<T> {
+  const previous: Record<string, string | undefined> = {};
+  for (const [key, value] of Object.entries(overrides)) {
+    previous[key] = process.env[key];
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    return await run();
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
+describe("hosted mode is read-only by default", () => {
+  it("refuses writes when NODE_ENV=production even with nothing set", async () => {
+    await withEnv({ NODE_ENV: "production", ATTEST_READ_ONLY: undefined }, async () => {
+      const hosted = await buildApp();
+      try {
+        const health = (await hosted.inject({ url: "/api/health" })).json() as { read_only: boolean };
+        expect(health.read_only).toBe(true);
+
+        const write = await hosted.inject({
+          method: "POST",
+          url: "/api/jobs",
+          payload: { title: "should never be created" },
+        });
+        expect(write.statusCode).toBe(403);
+        expect((await hosted.inject({ url: "/api/jobs" })).statusCode).toBe(200);
+      } finally {
+        await hosted.close();
+      }
+    });
+  });
+
+  it("will not be unlocked by ATTEST_READ_ONLY=0 in production", async () => {
+    await withEnv({ NODE_ENV: "production", ATTEST_READ_ONLY: "0" }, async () => {
+      const hosted = await buildApp();
+      try {
+        const decision = await hosted.inject({
+          method: "POST",
+          url: "/api/jobs/00000000-0000-0000-0000-000000000000/decisions",
+          payload: { candidate_id: "00000000-0000-0000-0000-000000000000", decision: "hold" },
+        });
+        expect(decision.statusCode).toBe(403);
+        const health = (await hosted.inject({ url: "/api/health" })).json() as { read_only: boolean };
+        expect(health.read_only).toBe(true);
+      } finally {
+        await hosted.close();
+      }
+    });
+  });
+
+  it("stays writable locally, where the opt-out is meant to live", async () => {
+    await withEnv({ NODE_ENV: "development", ATTEST_READ_ONLY: undefined }, async () => {
+      const local = await buildApp();
+      try {
+        const health = (await local.inject({ url: "/api/health" })).json() as { read_only: boolean };
+        expect(health.read_only).toBe(false);
+      } finally {
+        await local.close();
+      }
+    });
+  });
+});

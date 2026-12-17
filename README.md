@@ -216,12 +216,14 @@ and storage.
 ### The hosted demo is read-only, and there is no authentication
 
 There is no login. Every visitor to a hosted instance is the same seeded
-recruiter, and the API accepts writes: ingest, triage decisions, stage moves,
-erase. That is fine over the synthetic pool and unacceptable for real people, so
-a hosted instance runs with `ATTEST_READ_ONLY=1`, which makes the API answer 403
-to every write while the screens, scores and evidence stay browsable. Treat a
-shared demo as read-only over synthetic candidates only, and never point any
-instance at real candidate data or upload a real resume to it.
+recruiter, and the API can write: ingest, triage decisions, stage moves, erase.
+That is fine over the synthetic pool and unacceptable for real people, so a
+hosted instance is read-only by default: with `NODE_ENV=production` (which the
+image sets) the API answers 403 to every write while the screens, scores and
+evidence stay browsable, and `ATTEST_READ_ONLY=0` does not unlock it. The opt-out
+exists for local development only. Treat a shared demo as read-only over
+synthetic candidates, and never point any instance at real candidate data or
+upload a real resume to it.
 
 ## Tests and evaluation
 
