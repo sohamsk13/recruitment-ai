@@ -67,7 +67,8 @@ create table if not exists interviews (
 create index if not exists interviews_job_idx on interviews (job_id, scheduled_at);
 create index if not exists interviews_candidate_idx on interviews (candidate_id, scheduled_at desc);
 
-create or replace view v_ranked_candidates as
+drop view if exists v_ranked_candidates;
+create view v_ranked_candidates as
 select s.job_id, s.candidate_id, c.full_name, c.headline, c.location,
        c.years_experience, c.current_company,
        s.score, s.rank, s.blocked, s.must_coverage, s.evidence_count, s.summary,

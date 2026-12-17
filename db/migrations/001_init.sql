@@ -219,7 +219,11 @@ select distinct on (job_id, candidate_id)
 from triage_decisions
 order by job_id, candidate_id, created_at desc;
 
-create or replace view v_ranked_candidates as
+-- Dropped rather than replaced: later migrations widen this view, and a
+-- `create or replace` cannot drop columns, so re-running the migrations in
+-- order has to start from a clean definition here.
+drop view if exists v_ranked_candidates;
+create view v_ranked_candidates as
 select s.job_id, s.candidate_id, c.full_name, c.headline, c.location,
        c.years_experience, c.current_company,
        s.score, s.rank, s.blocked, s.evidence_count, s.summary,
