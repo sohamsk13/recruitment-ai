@@ -4,6 +4,7 @@ import uuid
 
 from fastapi.testclient import TestClient
 
+from app import db
 from app.main import app
 from tests.conftest import RESUME
 
@@ -47,3 +48,15 @@ def test_search_returns_cited_chunks():
 def test_integrity_endpoint_is_clean():
     body = client.get("/integrity").json()
     assert body["mismatched"] == 0
+
+
+def test_similar_candidates_names_each_person_once():
+    # A resume is several chunks, so the passage-level search returns one row per
+    # matching chunk. The suggestion list is a list of people, not passages.
+    row = db.fetch_one("select candidate_id from candidate_scores order by score desc limit 1")
+    candidate_id = str(row["candidate_id"])
+    similar = client.get(f"/candidates/{candidate_id}/similar").json()["candidates"]
+    assert similar, "the pool is large enough to suggest somebody"
+    ids = [str(item["candidate_id"]) for item in similar]
+    assert len(ids) == len(set(ids))
+    assert candidate_id not in ids

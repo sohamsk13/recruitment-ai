@@ -215,17 +215,31 @@ def similar_candidates(candidate_id: str, limit: int = 5) -> list[dict]:
         with mine as (
           select embedding from document_chunks
           where candidate_id = %s and embedding is not null limit 12
+        ),
+        scored as (
+          -- one row per matching passage, not per candidate
+          select other.candidate_id, other.content, other.document_id,
+                 other.start_offset, other.end_offset,
+                 avg(1 - (other.embedding <=> mine.embedding)) as similarity
+          from document_chunks other
+          cross join mine
+          where other.candidate_id <> %s and other.embedding is not null
+          group by other.candidate_id, other.content, other.document_id,
+                   other.start_offset, other.end_offset
+        ),
+        best as (
+          -- a person is suggested once, on their closest passage
+          select distinct on (candidate_id) candidate_id, content, document_id,
+                 start_offset, end_offset, similarity
+          from scored
+          order by candidate_id, similarity desc
         )
-        select other.candidate_id, c.full_name, c.headline, other.content,
-               other.document_id, other.start_offset, other.end_offset,
-               round(avg(1 - (other.embedding <=> mine.embedding))::numeric, 3) as similarity
-        from document_chunks other
-        cross join mine
-        join candidates c on c.id = other.candidate_id
-        where other.candidate_id <> %s and other.embedding is not null
-        group by other.candidate_id, c.full_name, c.headline, other.content,
-                 other.document_id, other.start_offset, other.end_offset
-        order by similarity desc
+        select b.candidate_id, c.full_name, c.headline, b.content,
+               b.document_id, b.start_offset, b.end_offset,
+               round(b.similarity::numeric, 3) as similarity
+        from best b
+        join candidates c on c.id = b.candidate_id
+        order by b.similarity desc
         limit %s
         """,
         (candidate_id, candidate_id, limit),
