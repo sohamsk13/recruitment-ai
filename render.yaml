@@ -1,0 +1,40 @@
+# Render blueprint for the two services. Not executed by the author; treat it as
+# a starting point and check every value against the dashboard.
+#
+# The database is not defined here: use Neon or Supabase (see docs/deploy.md) and
+# paste its connection string into DATABASE_URL on both services.
+services:
+  - type: web
+    name: attest-agents
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./services/agents/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ATTEST_ORG_SLUG
+        value: northwind
+      - key: ATTEST_LLM
+        value: none
+
+  - type: web
+    name: attest-api
+    runtime: docker
+    plan: free
+    region: oregon
+    dockerfilePath: ./apps/api/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: ATTEST_ORG_SLUG
+        value: northwind
+      - key: AGENTS_URL
+        fromService:
+          type: web
+          name: attest-agents
+          envVarKey: RENDER_EXTERNAL_URL

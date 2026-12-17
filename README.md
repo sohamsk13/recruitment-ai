@@ -165,26 +165,62 @@ output. The platform's claims do not depend on a model being right.
 
 ## Running it
 
+Needs Node 22, Python 3.10+ and Postgres 16 with pgvector. The local path below
+was exercised end to end from a fresh clone against an empty database:
+migrations, seed, all three services, 43 tests, the evaluation script.
+
+### Local, no docker
+
 ```bash
-docker compose up --build -d      # postgres+pgvector, agents, api, web
+git clone <this repo> attest && cd attest
+cp .env.example .env          # set DATABASE_URL to your Postgres
+createdb attest               # or point DATABASE_URL at an existing database
+psql "$DATABASE_URL" -c 'create extension if not exists vector'
+
+python3 -m venv .venv && . .venv/bin/activate
+make install                  # python requirements + both npm installs
+make migrate                  # applies db/migrations in order, safe to re-run
+make seed-local               # 24 candidates, 2 requisitions, prints the integrity check
+make dev                      # agents :8001, api :8000, web :5173
+```
+
+Then open <http://localhost:5173>. The first seed loads the embedding model
+(about 130 MB) once; after that it takes about twelve seconds. `make seed-check`
+asserts the demo data still matches its expected counts.
+
+`.env` is the only place configuration lives; `make` and `scripts/dev.sh` both
+read it.
+
+### With docker
+
+```bash
+cp .env.example .env          # DATABASE_URL already points at the db service
+docker compose up --build -d
 docker compose run --rm agents python -m seed.seed --reset
-open http://localhost:5173        # cockpit
-open http://localhost:8000/api/health
+open http://localhost:5173
 ```
 
-Without docker (what this repo was developed against):
+Migrations run from `db/migrations` when the volume is first created. This path
+is pinned by the three Dockerfiles but was **not executed** in the environment
+this was built in, which has no docker daemon. The local path above is the one
+that is verified.
 
-```bash
-make dev        # runs migrations, then agents :8001, api :8000, web :5173
-make seed
-```
+## Deploying it
+
+`docs/deploy.md` has the exact steps: the cockpit on Vercel, both services on
+Render free instances, Postgres with pgvector on Neon or Supabase. Free tier
+throughout, including what each free tier actually costs in cold starts, memory
+and storage.
 
 ## Tests and evaluation
 
 ```bash
-make test       # 41 pytest tests + 8 API tests
+make test       # 43 pytest tests + 9 API tests
 make eval       # precision@5 against hand-labelled shortlists
 ```
+
+The API tests call the agents service over HTTP on `:8001`, so run them with
+the stack up (`make dev` in another terminal).
 
 ```
 requisition                                         p@5  rank  top five
@@ -204,17 +240,21 @@ actually go down when the ranking gets worse.
 | Offers, calendar-synced scheduling | The board, notes, interview feedback and interview memory are built; offer letters and calendar sync are not. |
 | Model-driven copilot chat | The copilot's tools are built and the routing is deterministic; handing the same tools to a model needs a key. |
 | Kafka, Neo4j, Redis, S3, Keycloak | A modular monolith is the right shape at this size; adding brokers before there is a consumer would be decoration. |
-| RBAC beyond a seeded recruiter | The audit trail and the tenant column are in place; real auth is a deployment concern, not a modelling one. |
+| RBAC beyond a seeded recruiter | The audit trail and the tenant column are in place; there is no login, so a hosted instance is a demo over synthetic data only. |
 
 ## Repository map
 
 ```
 db/migrations/        schema, citation guards, views
 services/agents/      FastAPI: jd.py, extract.py, rank.py, embed.py, verify.py,
-                      copilot.py, orchestrator.py, pipeline.py, llm.py + 41 tests
+                      copilot.py, orchestrator.py, pipeline.py, llm.py + 43 tests
 apps/api/             Fastify: recruiter API, SSE run stream, audit writes
 apps/web/             React cockpit: requisitions, workspace, triage, search, audit
 seed/                 24 synthetic candidates, two requisitions, golden labels
 scripts/              eval.py, dev.sh
 docs/features.md      the full feature list this was scoped from
 ```
+
+## Licence
+
+MIT, see `LICENSE`.

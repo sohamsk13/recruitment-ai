@@ -19,7 +19,10 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
   // ------------------------------------------------------------- dashboard
   app.get("/api/dashboard", async () => {
     const organisation = await org();
-    const summary = await row(
+    // row() can return null; the dashboard always answers with a body, so an
+    // empty object is the fallback rather than a 500.
+    const summary: Record<string, number> =
+      (await row<Record<string, number>>(
       `select
          (select count(*) from jobs where org_id = $1 and status = 'open')::int as open_jobs,
          (select count(*) from candidates where org_id = $1)::int as candidates,
@@ -30,9 +33,9 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
          (select count(*) from interviews where org_id = $1 and status = 'scheduled')::int as interviews,
          (select count(*) from agent_runs where org_id = $1)::int as runs,
          (select count(*) from v_evidence_integrity)::int as mismatched`,
-      [organisation.id],
-    );
-    const funnel = await rows(
+        [organisation.id],
+      )) ?? {};
+    const funnel = await rows<{ stage: string; n: number }>(
       `select case
                  when st.stage in ('shortlisted','interview','offer','hired','archived') then st.stage
                  when d.decision = 'shortlist' then 'shortlisted'
