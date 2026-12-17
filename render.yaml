@@ -19,6 +19,11 @@ services:
         value: northwind
       - key: ATTEST_LLM
         value: none
+      # This service writes too, and a Render web service has a public URL, so it
+      # is closed the same way. Render also sets RENDER=true, which is enough on
+      # its own; the variable makes the intent visible in the dashboard.
+      - key: ATTEST_READ_ONLY
+        value: "1"
 
   - type: web
     name: attest-api

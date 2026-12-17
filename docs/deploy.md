@@ -83,6 +83,11 @@ ATTEST_LLM=none
 # OPENAI_API_KEY=...
 ```
 
+It is read-only too. This service also writes (ingest, screening runs, JD
+analysis) and a Render web service has a public URL, so it refuses every write
+whenever it looks hosted: Render sets `RENDER=true`, and the blueprint sets
+`ATTEST_READ_ONLY=1` as well. `/health` reports `read_only: true`.
+
 Memory: the service measured 197 MB resident with the embedding model loaded and
 no requests in flight. 512 MB holds it; 0.1 CPU is what makes the first semantic
 search after a cold start slow.

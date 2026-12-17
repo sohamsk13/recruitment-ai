@@ -218,10 +218,13 @@ and storage.
 There is no login. Every visitor to a hosted instance is the same seeded
 recruiter, and the API can write: ingest, triage decisions, stage moves, erase.
 That is fine over the synthetic pool and unacceptable for real people, so a
-hosted instance is read-only by default: with `NODE_ENV=production` (which the
-image sets) the API answers 403 to every write while the screens, scores and
-evidence stay browsable, and `ATTEST_READ_ONLY=0` does not unlock it. The opt-out
-exists for local development only. Treat a shared demo as read-only over
+hosted instance is read-only by default. The Node API refuses every write when
+`NODE_ENV=production` (which the image sets), and the Python service does the
+same whenever it looks hosted (Render, Fly, Cloud Run and friends set a marker),
+so neither one can be written to from the internet. `ATTEST_READ_ONLY=0` does
+not unlock a hosted instance; the opt-out exists for local development only.
+Both `/api/health` and `/health` report `read_only`, which is the quickest way to
+check a deployment. Treat a shared demo as read-only over
 synthetic candidates, and never point any instance at real candidate data or
 upload a real resume to it.
 

@@ -5,14 +5,50 @@ analysis, resume ingestion, the screening graph and semantic retrieval."""
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from . import copilot, db, embed, llm, orchestrator, pipeline, verify
 
 app = FastAPI(title="Attest agent service", version="1.0.0")
+
+# This service writes: ingest, screening runs, rediscovery, JD analysis. It has
+# no authentication, and on a hosted platform it is reachable from the internet
+# even when only the Node API is meant to be public. So it is read-only wherever
+# it looks hosted, and ATTEST_READ_ONLY only unlocks writes locally.
+HOSTED_MARKERS = (
+    "RENDER",
+    "RENDER_EXTERNAL_URL",
+    "FLY_APP_NAME",
+    "K_SERVICE",
+    "WEBSITE_SITE_NAME",
+    "DYNO",
+    "ATTEST_HOSTED",
+)
+
+
+def read_only() -> bool:
+    flag = os.environ.get("ATTEST_READ_ONLY", "").strip().lower()
+    if flag in ("1", "true", "yes"):
+        return True
+    # The opt-out is for local development; a hosted platform marker wins.
+    return any(os.environ.get(marker) for marker in HOSTED_MARKERS)
+
+
+@app.middleware("http")
+async def read_only_guard(request: Request, call_next):
+    if read_only() and request.method not in ("GET", "HEAD", "OPTIONS"):
+        return JSONResponse(
+            status_code=403,
+            content={
+                "detail": "this instance is a read-only demo over synthetic candidates; writes are disabled"
+            },
+        )
+    return await call_next(request)
 
 
 class IngestRequest(BaseModel):
@@ -51,6 +87,7 @@ def health() -> dict[str, Any]:
         "database": database,
         "embeddings": embed.backend(),
         "llm": llm.provider().name,
+        "read_only": read_only(),
     }
 
 
