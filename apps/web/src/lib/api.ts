@@ -208,11 +208,35 @@ export function isSignInRequired(error: unknown): boolean {
   return error instanceof ApiError && error.status === 401;
 }
 
+// The API's hostname is a different site from the cockpit's, and a browser may
+// withhold the session cookie from a preflighted request. The login response
+// hands back the same session as a token; it is kept here and sent as a bearer
+// header, so a write does not depend on third-party cookie behaviour.
+const TOKEN_KEY = "attest.session";
+
+export function setSessionToken(token: string | null): void {
+  if (token) window.sessionStorage.setItem(TOKEN_KEY, token);
+  else window.sessionStorage.removeItem(TOKEN_KEY);
+}
+
+function sessionToken(): string | null {
+  try {
+    return window.sessionStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = sessionToken();
   const response = await fetch(apiUrl(path), {
     ...init,
     credentials: "include",
-    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
+    headers: {
+      "content-type": "application/json",
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+      ...(init?.headers ?? {}),
+    },
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as {
@@ -238,7 +262,7 @@ export type Session = {
 export const api = {
   session: () => request<Session>("/auth/session"),
   login: (email: string, password: string) =>
-    request<{ user: NonNullable<Session["user"]> }>("/auth/login", {
+    request<{ user: NonNullable<Session["user"]>; token: string }>("/auth/login", {
       method: "POST",
       body: JSON.stringify({ email, password }),
     }),

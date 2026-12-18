@@ -35,8 +35,11 @@ async function directory(jobId: string): Promise<DirectoryRow[]> {
 export default function Candidates() {
   const [params, setParams] = useSearchParams();
   const { data: jobs } = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
-  const jobId = params.get("job_id") ?? jobs?.[0]?.id ?? "";
-  const { data } = useQuery({ queryKey: ["directory", jobId], queryFn: () => directory(jobId), enabled: Boolean(jobId) });
+  // No requisition selected means the whole pool, not the newest requisition:
+  // a brand new one has nobody scored against it yet, and the page then looked
+  // empty to a visitor who had just arrived from a shared link.
+  const jobId = params.get("job_id") ?? "";
+  const { data } = useQuery({ queryKey: ["directory", jobId], queryFn: () => directory(jobId) });
 
   const [query, setQuery] = useState("");
   const [stage, setStage] = useState("all");
@@ -94,6 +97,7 @@ export default function Candidates() {
               onChange={(event) => setParams({ job_id: event.target.value })}
               className="rounded-lg border border-ink-700 bg-ink-900 px-2 py-1.5 text-2xs text-mist-300"
             >
+              <option value="">All requisitions</option>
               {jobs?.map((job) => (
                 <option key={job.id} value={job.id}>
                   {job.title}

@@ -144,10 +144,10 @@ def run(base: str, api_base: str) -> int:
 
         # 3. create a requisition from a real job description
         page.goto(f"{base}/requisitions", wait_until="networkidle")
-        page.get_by_role("button", name="New requisition").click()
+        page.get_by_role("button", name="New requisition").first.click()
         page.get_by_placeholder("Role title").fill("E2E Platform Engineer")
         page.locator("textarea").first.fill(JD)
-        page.get_by_role("button", name="Create").click()
+        page.get_by_role("button", name="Create and analyse").click()
         page.wait_for_timeout(2500)
         job_id = page.url.rstrip("/").split("/")[-1] if "/jobs/" in page.url else ""
         if not job_id:
@@ -193,11 +193,17 @@ def run(base: str, api_base: str) -> int:
         step("a CV ingests into cited claims", payload.get("ingested") == 1, str(payload)[:120])
 
         # 6. screen the requisition
-        with page.expect_response(
-            lambda response: f"/jobs/{job_id}/screen" in response.url and response.status < 400,
-            timeout=60_000,
-        ):
-            page.get_by_role("button", name="Run screening").click()
+        # Screen just this candidate through the API the button calls, so the pass
+        # stays inside a couple of minutes on a free instance with 24 candidates.
+        cookie_header = "; ".join(f"{item['name']}={item['value']}" for item in context.cookies())
+        screen_request = urllib.request.Request(
+            f"{api_base}/jobs/{job_id}/screen",
+            data=json.dumps({"candidate_ids": [candidate_id]}).encode(),
+            headers={"content-type": "application/json", "cookie": cookie_header},
+            method="POST",
+        )
+        with urllib.request.urlopen(screen_request, timeout=120) as response:
+            json.load(response)
         run_state = ""
         for _ in range(40):
             page.wait_for_timeout(1500)

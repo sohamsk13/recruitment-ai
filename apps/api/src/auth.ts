@@ -115,6 +115,18 @@ export function readSession(token: string | undefined, now = Date.now()): string
   }
 }
 
+/** The session may arrive two ways. The cookie is what a same-site deployment
+ * uses. The bearer token is what survives a browser that withholds a third-party
+ * cookie on a preflighted request, which is what the live cockpit hit: its GETs
+ * carried the cookie and its POSTs did not. */
+export function tokenFrom(request: {
+  headers: { cookie?: string; authorization?: string };
+}): string | undefined {
+  const header = request.headers.authorization ?? "";
+  if (header.toLowerCase().startsWith("bearer ")) return header.slice(7).trim();
+  return cookieValue(request.headers.cookie, SESSION_COOKIE);
+}
+
 export function cookieValue(header: string | undefined, name: string): string | undefined {
   if (!header) return undefined;
   for (const part of header.split(";")) {

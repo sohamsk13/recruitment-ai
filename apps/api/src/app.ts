@@ -4,13 +4,12 @@ import { z } from "zod";
 
 import { agents } from "./agents.js";
 import {
-  SESSION_COOKIE,
   assertAuthConfigured,
   clearedCookie,
-  cookieValue,
   hashPassword,
   sessionCookie,
   signSession,
+  tokenFrom,
   userForToken,
   verifyPassword,
   type SessionUser,
@@ -83,9 +82,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   }
 
   app.addHook("onRequest", async (request) => {
-    request.sessionUser = await userForToken(
-      cookieValue(request.headers.cookie, SESSION_COOKIE),
-    ).catch(() => null);
+    request.sessionUser = await userForToken(tokenFrom(request)).catch(() => null);
   });
 
   app.addHook("onRequest", async (request, reply) => {
@@ -157,8 +154,12 @@ export async function buildApp(): Promise<FastifyInstance> {
       return reply.status(401).send({ error: "email or password is wrong" });
     }
     await rows("update users set last_login_at = now() where id = $1", [found.id]);
-    reply.header("set-cookie", sessionCookie(signSession(found.id), hosted));
-    return { user: publicUser(found) };
+    const token = signSession(found.id);
+    reply.header("set-cookie", sessionCookie(token, hosted));
+    // Also handed back in the body: the cockpit keeps it and sends it as a
+    // bearer token, which does not depend on the browser accepting a
+    // third-party cookie for the API's hostname.
+    return { user: publicUser(found), token };
   });
 
   app.post("/api/auth/logout", async (_request, reply) => {

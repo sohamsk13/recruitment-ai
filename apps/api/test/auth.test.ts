@@ -146,6 +146,56 @@ describe("sign-in", () => {
   });
 });
 
+describe("the session as a bearer token", () => {
+  it("accepts the token from the login response, without a cookie", async () => {
+    const previous = process.env.NODE_ENV;
+    process.env.NODE_ENV = "production";
+    process.env.AUTH_SECRET = process.env.AUTH_SECRET ?? "b".repeat(40);
+    const app = await buildApp();
+    try {
+      const login = await app.inject({
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: EMAIL, password: PASSWORD },
+      });
+      const token = (login.json() as { token: string }).token;
+      expect(token).toBeTruthy();
+
+      const session = await app.inject({
+        url: "/api/auth/session",
+        headers: { authorization: `Bearer ${token}` },
+      });
+      expect((session.json() as { user: { email: string } }).user.email).toBe(EMAIL);
+
+      const created = await app.inject({
+        method: "POST",
+        url: "/api/jobs",
+        headers: { authorization: `Bearer ${token}` },
+        payload: {
+          title: "a requisition written with a bearer token",
+          company: "Northwind Labs",
+          raw_jd:
+            "Senior platform engineer with strong Postgres, Kafka and Python, and five years of backend experience on high volume systems.",
+        },
+      });
+      expect(created.statusCode).toBe(201);
+      const id = (created.json() as { id?: string }).id;
+      if (id) await rows("delete from jobs where id = $1", [id]);
+
+      const forged = await app.inject({
+        method: "POST",
+        url: "/api/jobs",
+        headers: { authorization: "Bearer not-a-real-token" },
+        payload: { title: "nope", company: "x", raw_jd: "y".repeat(90) },
+      });
+      expect(forged.statusCode).toBe(401);
+    } finally {
+      process.env.NODE_ENV = previous;
+      await app.close();
+    }
+  });
+});
+
 describe("the write gate", () => {
   it("lets a signed-in recruiter write and refuses an anonymous one", async () => {
     const previous = process.env.NODE_ENV;

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { api, type Session } from "./api";
+import { api, setSessionToken, type Session } from "./api";
 
 const KEY = ["session"] as const;
 
@@ -19,13 +19,15 @@ export function useSession() {
   const signIn = useMutation({
     mutationFn: ({ email, password }: { email: string; password: string }) =>
       api.login(email, password),
-    onSuccess: () => {
+    onSuccess: (result) => {
+      setSessionToken(result.token);
       void client.invalidateQueries();
     },
   });
 
   const signOut = async () => {
-    await api.logout();
+    await api.logout().catch(() => undefined);
+    setSessionToken(null);
     await client.invalidateQueries();
   };
 
