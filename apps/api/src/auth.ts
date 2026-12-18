@@ -124,12 +124,17 @@ export function cookieValue(header: string | undefined, name: string): string | 
   return undefined;
 }
 
+/** The cockpit and the API are two hostnames, and on a host like onrender.com
+ * they are two *sites*: the browser will not attach a SameSite=Lax cookie to the
+ * cockpit's own fetch calls, so the session has to be SameSite=None there. That
+ * is only allowed over HTTPS, which is why it is tied to the same flag that sets
+ * Secure. Locally, Lax keeps the cookie off cross-site requests. */
 export function sessionCookie(token: string, secure: boolean): string {
   const flags = [
     `${SESSION_COOKIE}=${token}`,
     "Path=/",
     "HttpOnly",
-    "SameSite=Lax",
+    `SameSite=${secure ? "None" : "Lax"}`,
     `Max-Age=${SESSION_TTL_SECONDS}`,
   ];
   if (secure) flags.push("Secure");

@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app.js";
-import { hashPassword, readSession, signSession, verifyPassword } from "../src/auth.js";
+import { hashPassword, readSession, sessionCookie, signSession, verifyPassword } from "../src/auth.js";
 import { pool, row, rows } from "../src/db.js";
 
 const PASSWORD = "correct-horse-battery-staple";
@@ -42,6 +42,17 @@ describe("password hashing", () => {
   it("refuses a malformed stored hash instead of throwing", () => {
     expect(verifyPassword("anything", "not-a-hash")).toBe(false);
     expect(verifyPassword("anything", "scrypt$1$2$3")).toBe(false);
+  });
+});
+
+describe("cookie flags", () => {
+  it("uses SameSite=None with Secure on a hosted instance, Lax locally", () => {
+    const hosted = sessionCookie("token", true);
+    expect(hosted).toContain("SameSite=None");
+    expect(hosted).toContain("Secure");
+    const local = sessionCookie("token", false);
+    expect(local).toContain("SameSite=Lax");
+    expect(local).not.toContain("Secure");
   });
 });
 
