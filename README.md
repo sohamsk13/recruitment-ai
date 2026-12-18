@@ -1,7 +1,7 @@
 # Recruitment AI
 
 Live demo: https://recruitment-ai-web-5umy.onrender.com
-Writes are disabled on the public instance, and free instances sleep after 15 minutes idle, so the first load can take about a minute.
+Reading needs no account; writing needs one (sign in at /login). Free instances sleep after 15 minutes idle, so the first load can take about a minute.
 
 **Agentic recruiting where every claim is cited.** (The code, the images and the
 internal names still say Attest; that was the working name.)
@@ -262,7 +262,7 @@ actually go down when the ranking gets worse.
 | Offers, calendar-synced scheduling | The board, notes, interview feedback and interview memory are built; offer letters and calendar sync are not. |
 | Model-driven copilot chat | The copilot's tools are built and the routing is deterministic; handing the same tools to a model needs a key. |
 | Kafka, Neo4j, Redis, S3, Keycloak | A modular monolith is the right shape at this size; adding brokers before there is a consumer would be decoration. |
-| RBAC beyond a seeded recruiter | The audit trail and the tenant column are in place; there is no login, so a hosted instance is a demo over synthetic data only. |
+| RBAC beyond two roles | There is a login: scrypt passwords, signed session cookies, a lockout after repeated failures, and admin and recruiter roles. Per-requisition permissions and SSO are not built, and the audit trail still names the seeded recruiter rather than the signed-in account. |
 
 ## Repository map
 
