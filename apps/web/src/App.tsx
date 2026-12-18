@@ -206,20 +206,24 @@ function Sidebar() {
   );
 }
 
-/** Phone and tablet: the same navigation, behind a menu button, in a drawer that
- * closes on the way to wherever you tapped. */
-function TopBar() {
-  const [open, setOpen] = useState(false);
+/** Phone and tablet: the same navigation, behind a menu button.
+ *
+ * The drawer is rendered by App, not here: this header carries backdrop-blur, and
+ * a backdrop-filter makes the element the containing block for position: fixed
+ * children, so a drawer nested inside it was laid out 48px tall instead of over
+ * the viewport. On a phone the menu opened as a sliver and taps fell through to
+ * the banner underneath, which is exactly what "the dashboard does not open"
+ * looked like. */
+function TopBar({ onOpenMenu }: { onOpenMenu: () => void }) {
   const { session } = useSession();
 
   return (
     <header className="sticky top-0 z-30 flex items-center gap-3 border-b border-ink-700 bg-ink-950/95 px-3 py-2 backdrop-blur lg:hidden">
       <button
         type="button"
-        onClick={() => setOpen(true)}
+        onClick={onOpenMenu}
         className="btn px-2 py-1.5"
         aria-label="Open navigation"
-        aria-expanded={open}
       >
         <Menu size={16} aria-hidden />
       </button>
@@ -239,32 +243,27 @@ function TopBar() {
         )}
       </div>
 
-      {open ? (
-        <div className="fixed inset-0 z-40 flex">
-          <div
-            className="absolute inset-0 bg-ink-950/70"
-            onClick={() => setOpen(false)}
-            aria-hidden
-          />
-          <div className="relative flex h-full w-[82%] max-w-[300px] flex-col bg-night-900 shadow-pop">
-            <div className="flex items-center justify-between px-4 pb-2 pt-4">
-              <span className="text-[15px] font-semibold text-white">Attest</span>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="btn px-2 py-1"
-                aria-label="Close navigation"
-              >
-                <X size={14} aria-hidden />
-              </button>
-            </div>
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-              <NavBody onNavigate={() => setOpen(false)} />
-            </div>
-          </div>
-        </div>
-      ) : null}
     </header>
+  );
+}
+
+function Drawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+  if (!open) return null;
+  return (
+    <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-label="Navigation">
+      <div className="absolute inset-0 bg-ink-950/70" onClick={onClose} aria-hidden />
+      <div className="relative flex h-full w-[82%] max-w-[300px] flex-col bg-night-900 shadow-pop">
+        <div className="flex items-center justify-between px-4 pb-2 pt-4">
+          <span className="text-[15px] font-semibold text-white">Attest</span>
+          <button type="button" onClick={onClose} className="btn px-2 py-1" aria-label="Close navigation">
+            <X size={14} aria-hidden />
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+          <NavBody onNavigate={onClose} />
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -284,16 +283,20 @@ function SignInBanner() {
 }
 
 export default function App() {
+  const [menuOpen, setMenuOpen] = useState(false);
   return (
     <div className="flex h-full flex-col bg-ink-950 lg:flex-row">
       <Sidebar />
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <TopBar />
+        <TopBar onOpenMenu={() => setMenuOpen(true)} />
+        <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} />
         <SignInBanner />
         <main className="min-w-0 flex-1 overflow-y-auto">
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/" element={<Dashboard />} />
+            {/* People bookmark the dashboard by name, so both paths resolve. */}
+            <Route path="/dashboard" element={<Dashboard />} />
             <Route path="/requisitions" element={<Jobs />} />
             <Route path="/jobs/:id" element={<JobWorkspace />} />
             <Route path="/jobs/:id/triage" element={<Triage />} />
