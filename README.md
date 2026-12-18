@@ -1,5 +1,8 @@
 # Recruitment AI
 
+Live demo: https://recruitment-ai-web-5umy.onrender.com
+Writes are disabled on the public instance, and free instances sleep after 15 minutes idle, so the first load can take about a minute.
+
 **Agentic recruiting where every claim is cited.** (The code, the images and the
 internal names still say Attest; that was the working name.)
 
