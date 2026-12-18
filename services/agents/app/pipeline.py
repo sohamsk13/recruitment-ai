@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from typing import Any
 
 from . import db, embed, jd as jd_module, llm, rank
@@ -27,6 +28,19 @@ def ingest_candidate(payload: dict[str, Any], actor: str = "agent:ingest") -> di
     text = payload.get("text") or ""
     if len(text.strip()) < 80:
         raise ValueError("resume text is too short to extract anything from")
+    # This service reads plain text and nothing else. The API refuses a PDF or an
+    # image before it gets here; this is the same rule on the other side of the
+    # hop, so a direct caller with the service token cannot slip bytes in either.
+    mime = (payload.get("mime_type") or "").strip().lower()
+    if mime and not mime.startswith("text/"):
+        raise ValueError(f"cannot read {mime}: this service ingests plain text only")
+    if "\x00" in text:
+        raise ValueError("payload is not plain text: this service ingests plain text only")
+    filename = (payload.get("filename") or "").strip()
+    if filename:
+        suffix = os.path.splitext(filename)[1].lower()
+        if suffix not in {".txt", ".text", ".md", ".markdown", ".csv"}:
+            raise ValueError(f"cannot read {suffix} files: this service ingests plain text only")
     parsed = extract(text)
     profile = dict(parsed["profile"])
     for key in ("full_name", "email", "phone", "location", "headline",

@@ -77,6 +77,8 @@ async def write_guard(request: Request, call_next):
 class IngestRequest(BaseModel):
     text: str = Field(min_length=80)
     filename: str | None = None
+    # Carried so the plain-text rule can be enforced here too, not only at the API.
+    mime_type: str | None = None
     kind: str = "resume"
     full_name: str | None = None
     email: str | None = None

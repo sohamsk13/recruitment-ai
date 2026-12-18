@@ -4,6 +4,8 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import { api, apiUrl, extended } from "../lib/api";
+import { retentionCopy } from "../lib/demo";
+import { useSession } from "../lib/session";
 import PageHeader from "../components/PageHeader";
 import { Pill, ScoreBar, Spinner, Stat } from "../components/ui";
 
@@ -24,6 +26,7 @@ What we need
 
 export default function Jobs() {
   const queryClient = useQueryClient();
+  const { session } = useSession();
   const { data: jobs, isLoading } = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
   const [open, setOpen] = useState(false);
   const [bulkOpen, setBulkOpen] = useState(false);
@@ -101,7 +104,8 @@ export default function Jobs() {
           </div>
           <p className="mt-2 rounded-control border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-2xs text-amber-400">
             Made-up resumes only. Anyone with the link can read what is uploaded
-            here, so a real CV would be public.
+            here, so a real CV would be public.{" "}
+            {retentionCopy(session?.upload_retention_hours)}
           </p>
           <textarea
             value={bulkText}

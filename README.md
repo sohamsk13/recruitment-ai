@@ -245,8 +245,29 @@ answers 403 to any ordinary account that did not upload the candidate, and an
 admin may erase anything. The seeded pool has no uploader, so it stays with the
 operator rather than with whoever signs in first.
 
+Uploads are temporary. The API erases every candidate an account uploaded once it
+is older than `ATTEST_UPLOAD_RETENTION_HOURS` (24 by default), writing one audit
+row per removal (`candidate.retention_erase`, naming the candidate and the
+uploading account) so a deletion is a record rather than a gap. The sweep runs at
+startup and then every `ATTEST_RETENTION_SWEEP_MINUTES` (15 by default), which
+also catches up on whatever expired while a free instance was asleep. The
+cockpit reads the window from `/api/auth/session` and states it in the notices,
+so the promise on the page and the deletion in the service cannot drift apart.
+
+The ingest path is plain text only. A `.pdf`, `.docx` or `.png` filename, a
+non-`text/*` mime type, or a payload containing NUL bytes is refused with 415 at
+the API, and with 422 at the intelligence service, which has no parser for those
+formats and would otherwise store mojibake and cite nonsense from it.
+
+With the 24-hour bound in place, the shared demo credential is deliberate rather
+than an oversight: the erase rule is "the account that uploaded it", and on this
+instance that account is the one everyone signs in with, so anyone holding the
+password can erase an upload, while only an admin can erase the seeded pool.
+That is a demo boundary, not a per-person one. The retention window is what keeps
+a mistake from being permanent; the notice is what keeps it from happening.
+
 Point any instance at synthetic candidates only: the demo pool is fabricated, and
-the app has no data-retention features you would want around a real resume.
+nothing here is sized for a real recruitment pipeline.
 
 ## Tests and evaluation
 

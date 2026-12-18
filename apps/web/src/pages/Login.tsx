@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { ApiError } from "../lib/api";
+import { retentionCopy } from "../lib/demo";
 import { useSession } from "../lib/session";
 
 /** The sign-in screen. It says what signing in buys you, because a visitor who
@@ -47,7 +48,8 @@ export default function Login() {
 
         <p className="mt-3 rounded-control border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-2xs text-amber-400">
           A public demo on made-up candidates. Anyone with the link can read
-          everything here, so do not upload a real CV.
+          everything here, so do not upload a real CV.{" "}
+          {retentionCopy(session?.upload_retention_hours)}
         </p>
 
         <form

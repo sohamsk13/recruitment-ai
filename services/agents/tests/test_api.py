@@ -37,6 +37,18 @@ def test_ingest_rejects_a_too_short_resume():
     assert response.status_code == 422
 
 
+def test_ingest_rejects_anything_that_is_not_plain_text():
+    # The API refuses these before the hop; this is the same rule on this side.
+    for payload in (
+        {"text": RESUME, "filename": "cv.pdf"},
+        {"text": RESUME, "mime_type": "application/pdf"},
+        {"text": RESUME + "\x00\x01", "filename": "cv.txt"},
+    ):
+        response = client.post("/ingest", json=payload)
+        assert response.status_code == 422, payload
+        assert "plain text" in response.text
+
+
 def test_search_returns_cited_chunks():
     body = client.get("/search", params={"q": "kafka event streaming", "k": 5}).json()
     assert body["results"]

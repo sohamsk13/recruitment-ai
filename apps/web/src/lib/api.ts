@@ -295,6 +295,9 @@ export type Session = {
   user: { id: string; email: string; name: string; role: string } | null;
   read_only: boolean;
   requires_auth: boolean;
+  /** Hours an uploaded candidate survives before the retention sweep erases it.
+   * The demo notices state this number rather than a hardcoded one. */
+  upload_retention_hours?: number;
 };
 
 export const api = {

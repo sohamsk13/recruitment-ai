@@ -132,6 +132,8 @@ API key.
 | Analytics: stage funnel and conversion, score distribution, rejection reasons, flags, skill availability | Built |
 | Bulk resume upload with duplicate detection, consent/deletion (erase candidate data, scoped to the uploading account) | Built |
 | Public-read boundary stated in the product: sign-in, upload panel, candidates empty state | Built |
+| Plain-text-only ingest: PDF, DOCX and image uploads refused at both services | Built |
+| 24-hour retention: uploads erased automatically, one audit row per removal | Built |
 | Interview scheduling, feedback form and interview memory (what was already probed) | Built |
 | AI interviewer and coding assessment | Excluded by the brief |
 | Offers, calendar-synced scheduling, email to candidates, Neo4j graph, Kafka, S3, real auth | Deferred, see README |

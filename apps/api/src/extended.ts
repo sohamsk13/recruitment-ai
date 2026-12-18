@@ -5,6 +5,7 @@ import { z } from "zod";
 import { agents } from "./agents.js";
 import { audit, row, rows } from "./db.js";
 import { actorFor, mayErase, recordUploader, type UploadedCandidate } from "./ownership.js";
+import { assertPlainText } from "./uploads.js";
 
 const STAGES = ["applied", "screening", "shortlisted", "interview", "offer", "hired", "archived"] as const;
 const DEFAULT_ORG = process.env.ATTEST_ORG_SLUG ?? "northwind";
@@ -353,6 +354,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
     const results: Record<string, unknown>[] = [];
     for (const item of input.items) {
       try {
+        assertPlainText(item);
         const result = await agents.ingest({ ...item, org_slug: DEFAULT_ORG });
         await recordUploader(String(result.candidate_id), request.sessionUser, Boolean(result.duplicate));
         results.push({
@@ -364,7 +366,11 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
           duplicate: Boolean(result.duplicate),
         });
       } catch (error) {
-        results.push({ filename: item.filename ?? "pasted", ok: false, error: String(error) });
+        results.push({
+          filename: item.filename ?? "pasted",
+          ok: false,
+          error: error instanceof Error ? error.message : String(error),
+        });
       }
     }
     await audit(organisation.id, actorFor(request.sessionUser, DEMO_ACTOR), "candidate.bulk_ingest",

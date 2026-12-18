@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { hashPassword, signSession } from "../src/auth.js";
 import { pool, row, rows } from "../src/db.js";
+import { sweepExpiredUploads } from "../src/uploads.js";
 
 /** Uploaded documents belong to the account that uploaded them.
  *
@@ -143,5 +144,86 @@ describe("uploaded documents", () => {
       headers: as(other),
     });
     expect(response.statusCode).toBe(403);
+  });
+});
+
+describe("plain text only", () => {
+  it("refuses a PDF by filename, by mime type, and by binary content", async () => {
+    const [uploader] = userIds;
+    const headers = as(uploader);
+    const cases = [
+      { text: resume(`pdf-${stamp}@northwind.example`), filename: "cv.pdf" },
+      {
+        text: resume(`mime-${stamp}@northwind.example`),
+        filename: "cv.txt",
+        mime_type: "application/pdf",
+      },
+      { text: `${resume(`bin-${stamp}@northwind.example`)}\u0000\u0001\u0002`, filename: "cv.txt" },
+    ];
+    for (const payload of cases) {
+      const response = await app.inject({
+        method: "POST",
+        url: "/api/candidates",
+        headers,
+        payload: { ...payload, email: `refuse-${stamp}-${Math.random().toString(36).slice(2)}@northwind.example` },
+      });
+      expect(response.statusCode).toBe(415);
+      expect(String(response.json().error)).toContain("plain text");
+    }
+  });
+
+  it("fails only the offending item in a bulk upload", async () => {
+    const [uploader] = userIds;
+    const response = await app.inject({
+      method: "POST",
+      url: "/api/candidates/bulk",
+      headers: as(uploader),
+      payload: {
+        items: [
+          { text: resume(`bulk-pdf-${stamp}@northwind.example`), filename: "resume.pdf" },
+          { text: resume(`bulk-txt-${stamp}@northwind.example`), filename: "resume.txt" },
+        ],
+      },
+    });
+    const body = response.json() as { ingested: number; results: { ok: boolean; error?: string }[] };
+    expect(body.ingested).toBe(1);
+    expect(body.results[0].ok).toBe(false);
+    expect(String(body.results[0].error)).toContain("plain text");
+    expect(body.results[1].ok).toBe(true);
+  });
+});
+
+describe("retention", () => {
+  it("erases an upload older than the window, with an audit row, and leaves the rest", async () => {
+    const [uploader] = userIds;
+    const headers = as(uploader);
+    const stale = await upload(`stale-${stamp}@northwind.example`, headers);
+    const fresh = await upload(`fresh-${stamp}@northwind.example`, headers);
+    const seeded = await row<{ id: string }>(
+      "select id from candidates where uploaded_by_user_id is null order by created_at limit 1",
+    );
+
+    // Backdate the upload as if it had landed a day and an hour ago.
+    await rows("update candidates set created_at = now() - interval '25 hours' where id = $1", [stale]);
+    await rows("update candidates set created_at = now() - interval '30 days' where id = $1", [seeded!.id]);
+
+    const erased = await sweepExpiredUploads();
+    const erasedIds = erased.map((item) => item.candidate_id);
+    expect(erasedIds).toContain(stale);
+    expect(erasedIds).not.toContain(fresh);
+    expect(erasedIds).not.toContain(seeded!.id);
+
+    expect(await row("select id from candidates where id = $1", [stale])).toBeNull();
+    expect(await row("select id from candidates where id = $1", [fresh])).not.toBeNull();
+    expect(await row("select id from candidates where id = $1", [seeded!.id])).not.toBeNull();
+
+    const entry = await row<{ actor: string; payload: { uploaded_by_email?: string } }>(
+      `select actor, payload from audit_log
+        where entity_id = $1 and action = 'candidate.retention_erase'`,
+      [stale],
+    );
+    expect(entry).not.toBeNull();
+    expect(entry!.actor).toBe("system:retention");
+    expect(entry!.payload.uploaded_by_email).toBe(UPLOADER);
   });
 });

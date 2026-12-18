@@ -17,6 +17,7 @@ import {
 import { audit, DATABASE_URL, pool, row, rows } from "./db.js";
 import { registerExtended } from "./extended.js";
 import { actorFor, recordUploader } from "./ownership.js";
+import { assertPlainText, retentionHours } from "./uploads.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -173,6 +174,9 @@ export async function buildApp(): Promise<FastifyInstance> {
       user: request.sessionUser ? publicUser(request.sessionUser) : null,
       read_only: demoOnly,
       requires_auth: !demoOnly,
+      // The cockpit states the retention window from this number, so the notice
+      // cannot drift from what the sweep actually does.
+      upload_retention_hours: retentionHours(),
     };
   });
 
@@ -441,10 +445,14 @@ export async function buildApp(): Promise<FastifyInstance> {
       .object({
         text: z.string().min(80),
         filename: z.string().optional(),
+        mime_type: z.string().optional(),
         full_name: z.string().optional(),
         email: z.string().email().optional(),
       })
       .parse(request.body);
+    // The ingest path reads plain text and nothing else, so a PDF or an image is
+    // refused here rather than stored as mojibake.
+    assertPlainText(input);
     const organisation = await org();
     const result = await agents.ingest({ ...input, org_slug: DEFAULT_ORG });
     // The account that uploaded it is the account that can take it back out.

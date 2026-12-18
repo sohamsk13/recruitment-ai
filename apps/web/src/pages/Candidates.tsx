@@ -7,9 +7,12 @@ import { Link, useSearchParams } from "react-router-dom";
 import PageHeader from "../components/PageHeader";
 import { Pill, ScoreBar } from "../components/ui";
 import { api, type DirectoryRow } from "../lib/api";
+import { retentionCopy } from "../lib/demo";
+import { useSession } from "../lib/session";
 
 export default function Candidates() {
   const [params, setParams] = useSearchParams();
+  const { session } = useSession();
   const { data: jobs } = useQuery({ queryKey: ["jobs"], queryFn: api.jobs });
   // No requisition selected means the whole pool, not the newest requisition:
   // a brand new one has nobody scored against it yet, and the page then looked
@@ -173,7 +176,8 @@ export default function Candidates() {
               <p className="text-xs text-mist-400">No candidates in view.</p>
               <p className="mx-auto mt-1.5 max-w-md text-2xs text-mist-600">
                 This is a public demo on made-up candidates, so real CVs do not
-                belong here: anyone with the link can read what is uploaded.
+                belong here: anyone with the link can read what is uploaded.{" "}
+                {retentionCopy(session?.upload_retention_hours)}
               </p>
             </div>
           ) : null}
