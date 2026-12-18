@@ -97,7 +97,10 @@ def test_groq_is_selected_when_configured(monkeypatch):
     monkeypatch.setattr(config, "LLM_MODEL", "")
     client = llm.provider()
     assert client.name == "groq"
-    assert client.model == "llama-3.3-70b-versatile"
+    # The default, not a literal: this assertion is what broke CI the last time the
+    # default model moved, and the point of the test is that a configured groq key
+    # selects a model at all, not which one.
+    assert client.model == config.DEFAULT_MODELS["groq"]
     assert client.base_url.startswith("https://api.groq.com/openai/v1")
     assert llm.describe()["available"] is True
 
