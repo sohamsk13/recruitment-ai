@@ -31,3 +31,7 @@ Thumbs.db
 coverage/
 *.lcov
 coverage-python.xml
+
+# coverage data files
+.coverage
+.coverage.*
