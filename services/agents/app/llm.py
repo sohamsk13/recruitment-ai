@@ -169,6 +169,27 @@ class GateReport:
     reasons: list[str] = field(default_factory=list)
 
 
+def _failure_reason(error: Exception) -> str:
+    """Say what the provider actually answered.
+
+    "HTTPStatusError" on its own sent me looking in the wrong place once: the
+    status and the provider's own message are what separate a bad key from a
+    decommissioned model from a rate limit."""
+    response = getattr(error, "response", None)
+    status = getattr(response, "status_code", None)
+    detail = ""
+    if response is not None:
+        try:
+            body = response.json()
+            detail = str(body.get("error", {}).get("message") or body.get("message") or "")[:200]
+        except Exception:  # noqa: BLE001 - the body may not be JSON
+            detail = (getattr(response, "text", "") or "")[:200]
+    name = type(error).__name__
+    if status:
+        return f"provider unavailable: {name} {status} {detail}".strip()
+    return f"provider unavailable: {name} {detail}".strip()
+
+
 def _span_of(document: str, quote: str) -> tuple[int, int] | None:
     index = document.find(quote)
     if index < 0 or not quote.strip():
@@ -195,7 +216,7 @@ def propose_competencies(document: str, existing: list[str]) -> tuple[list[dict]
             f"\n\nJD:\n{document}",
         )
     except Exception as error:  # noqa: BLE001 - a rate limit must not fail the request
-        report.reasons.append(f"provider unavailable: {type(error).__name__}")
+        report.reasons.append(_failure_reason(error))
         return [], report
     report.tokens += completion.tokens
     if not completion.data:
@@ -273,7 +294,7 @@ def propose_claims(document: str, known_slugs: list[str],
             f"{', '.join(already) or 'nothing'}\n\nResume:\n{document[:14000]}",
         )
     except Exception as error:  # noqa: BLE001
-        report.reasons.append(f"provider unavailable: {type(error).__name__}")
+        report.reasons.append(_failure_reason(error))
         return [], report
     report.tokens += completion.tokens
     if not completion.data:

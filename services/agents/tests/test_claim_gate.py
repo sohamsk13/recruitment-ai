@@ -109,3 +109,28 @@ def test_no_key_means_deterministic(monkeypatch):
     assert llm.provider().name == "deterministic"
     assert llm.describe() == {"provider": "deterministic", "model": None,
                               "available": False, "fallback": "deterministic"}
+
+
+def test_a_provider_failure_names_the_status_and_message(monkeypatch):
+    class Response:
+        status_code = 401
+        text = '{"error": {"message": "Invalid API Key"}}'
+
+        def json(self):
+            import json
+            return json.loads(self.text)
+
+    class Unauthorized(Exception):
+        response = Response()
+
+    class Broken:
+        name = "broken"
+        available = True
+
+        def complete_json(self, system, user):
+            raise Unauthorized("401 Unauthorized")
+
+    monkeypatch.setattr(llm, "provider", lambda: Broken())
+    _, report = llm.propose_claims(RESUME, list(llm.SKILLS), [])
+    assert "401" in report.reasons[0]
+    assert "Invalid API Key" in report.reasons[0]
