@@ -6,31 +6,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import PageHeader from "../components/PageHeader";
 import { Pill, ScoreBar } from "../components/ui";
-import { api, apiUrl } from "../lib/api";
-
-type DirectoryRow = {
-  id: string;
-  full_name: string;
-  headline: string | null;
-  location: string | null;
-  years_experience: string | null;
-  score: string | null;
-  rank: number | null;
-  decision: string | null;
-  stage: string | null;
-  flag_count: number;
-  evidence_count: number;
-  must_coverage: string | null;
-  notes: number;
-  interviews: number;
-  stage_since: string | null;
-};
-
-async function directory(jobId: string): Promise<DirectoryRow[]> {
-  const response = await fetch(apiUrl(`/candidates${jobId ? `?job_id=${jobId}` : ""}`));
-  if (!response.ok) throw new Error("failed to load candidates");
-  return response.json();
-}
+import { api, type DirectoryRow } from "../lib/api";
 
 export default function Candidates() {
   const [params, setParams] = useSearchParams();
@@ -39,7 +15,7 @@ export default function Candidates() {
   // a brand new one has nobody scored against it yet, and the page then looked
   // empty to a visitor who had just arrived from a shared link.
   const jobId = params.get("job_id") ?? "";
-  const { data } = useQuery({ queryKey: ["directory", jobId], queryFn: () => directory(jobId) });
+  const { data } = useQuery({ queryKey: ["directory", jobId], queryFn: () => api.directory(jobId) });
 
   const [query, setQuery] = useState("");
   const [stage, setStage] = useState("all");

@@ -1,3 +1,33 @@
+export type DirectoryRow = {
+  id: string;
+  full_name: string;
+  headline: string | null;
+  location: string | null;
+  years_experience: string | null;
+  score: string | null;
+  rank: number | null;
+  decision: string | null;
+  stage: string | null;
+  flag_count: number;
+  evidence_count: number;
+  must_coverage: string | null;
+  notes: number;
+  interviews: number;
+  stage_since: string | null;
+};
+
+export type GraphData = {
+  competencies: { id: string; name: string; requirement: string; weight: string }[];
+  candidates: {
+    id: string;
+    full_name: string;
+    score: string | null;
+    years_experience: string | null;
+    headline: string | null;
+  }[];
+  edges: { candidate_id: string; competency_id: string; n: number }[];
+};
+
 export type Job = {
   id: string;
   title: string;
@@ -268,6 +298,19 @@ export const api = {
     }),
   logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   jobs: () => request<Job[]>("/jobs"),
+  createJob: (body: { title: string; raw_jd: string; location?: string; company?: string }) =>
+    request<{ id: string }>("/jobs", { method: "POST", body: JSON.stringify(body) }),
+  health: () =>
+    request<{
+      api: string;
+      database: string;
+      intelligence: string;
+      read_only: boolean;
+      auth_required: boolean;
+      version: string;
+    }>("/health"),
+  graph: (jobId: string) => request<GraphData>(`/graph?job_id=${jobId}`),
+  directory: (jobId: string) => request<DirectoryRow[]>(`/candidates${jobId ? `?job_id=${jobId}` : ""}`),
   job: (id: string) => request<{ job: Job; competencies: Competency[]; runs: Run[] }>(`/jobs/${id}`),
   ranked: (id: string) => request<RankedCandidate[]>(`/jobs/${id}/ranked`),
   analyze: (id: string) =>

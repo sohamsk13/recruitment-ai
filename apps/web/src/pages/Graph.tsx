@@ -5,13 +5,7 @@ import { useSearchParams } from "react-router-dom";
 
 import PageHeader from "../components/PageHeader";
 import { Pill } from "../components/ui";
-import { api, apiUrl } from "../lib/api";
-
-type GraphData = {
-  competencies: { id: string; name: string; requirement: string; weight: string }[];
-  candidates: { id: string; full_name: string; score: string | null; years_experience: string | null; headline: string | null }[];
-  edges: { candidate_id: string; competency_id: string; n: number }[];
-};
+import { api } from "../lib/api";
 
 export default function Graph() {
   const [params, setParams] = useSearchParams();
@@ -19,11 +13,7 @@ export default function Graph() {
   const jobId = params.get("job_id") ?? jobs?.[0]?.id ?? "";
   const { data } = useQuery({
     queryKey: ["graph", jobId],
-    queryFn: async () => {
-      const response = await fetch(apiUrl(`/graph?job_id=${jobId}`));
-      if (!response.ok) throw new Error("failed to load graph");
-      return (await response.json()) as GraphData;
-    },
+    queryFn: () => api.graph(jobId),
     enabled: Boolean(jobId),
   });
   const [selected, setSelected] = useState<string | null>(null);

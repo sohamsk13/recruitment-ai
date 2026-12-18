@@ -33,15 +33,14 @@ export default function Jobs() {
   const [jd, setJd] = useState(SAMPLE);
 
   const create = useMutation({
-    mutationFn: async () => {
-      const response = await fetch(apiUrl("/jobs"), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ title: title || "Untitled requisition", raw_jd: jd, location: "Pune, India" }),
-      });
-      if (!response.ok) throw new Error((await response.json()).error);
-      return (await response.json()) as { id: string };
-    },
+    // Through the shared client: a page that reaches for fetch directly forgets
+    // the session header, which is exactly how the write path looked broken.
+    mutationFn: () =>
+      api.createJob({
+        title: title || "Untitled requisition",
+        raw_jd: jd,
+        location: "Pune, India",
+      }),
     onSuccess: async (job) => {
       await api.analyze(job.id);
       queryClient.invalidateQueries({ queryKey: ["jobs"] });

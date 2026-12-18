@@ -37,7 +37,7 @@ function Section({ title, note, children }: { title: string; note?: string; chil
 export default function Settings() {
   const { data: me } = useQuery({ queryKey: ["me"], queryFn: api.me });
   const { data: stats } = useQuery({ queryKey: ["stats"], queryFn: api.stats });
-  const { data: health } = useQuery({ queryKey: ["health"], queryFn: async () => (await fetch(apiUrl("/health"))).json() });
+  const { data: health } = useQuery({ queryKey: ["health"], queryFn: api.health });
 
   return (
     <>
