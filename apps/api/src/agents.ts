@@ -3,10 +3,18 @@
 
 const AGENTS_URL = process.env.AGENTS_URL ?? "http://127.0.0.1:8001";
 
+/** The intelligence service has no accounts; it trusts this token instead, so a
+ * caller who finds its hostname still cannot write to it directly. */
+const SERVICE_TOKEN = process.env.ATTEST_SERVICE_TOKEN ?? "";
+
 async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await fetch(`${AGENTS_URL}${path}`, {
     ...init,
-    headers: { "content-type": "application/json", ...(init.headers ?? {}) },
+    headers: {
+      "content-type": "application/json",
+      ...(SERVICE_TOKEN ? { "x-attest-service": SERVICE_TOKEN } : {}),
+      ...(init.headers ?? {}),
+    },
   });
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {

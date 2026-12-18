@@ -32,20 +32,43 @@ HOSTED_MARKERS = (
 
 
 def read_only() -> bool:
+    """A demo instance refuses every write. Writes are enabled explicitly with
+    ATTEST_READ_ONLY=0, which is what a hosted instance with a signed-in
+    recruiter in front of it runs."""
     flag = os.environ.get("ATTEST_READ_ONLY", "").strip().lower()
+    if flag in ("0", "false", "no"):
+        return False
     if flag in ("1", "true", "yes"):
         return True
-    # The opt-out is for local development; a hosted platform marker wins.
+    # Unset: a hosted platform is a demo, a laptop is not.
     return any(os.environ.get(marker) for marker in HOSTED_MARKERS)
 
 
+def service_token() -> str:
+    return os.environ.get("ATTEST_SERVICE_TOKEN", "").strip()
+
+
 @app.middleware("http")
-async def read_only_guard(request: Request, call_next):
-    if read_only() and request.method not in ("GET", "HEAD", "OPTIONS"):
+async def write_guard(request: Request, call_next):
+    write = request.method not in ("GET", "HEAD", "OPTIONS")
+    if write and read_only():
         return JSONResponse(
             status_code=403,
             content={
-                "detail": "this instance is a read-only demo over synthetic candidates; writes are disabled"
+                "detail": "this instance is a read-only demo over synthetic candidates; writes are disabled",
+                "mode": "demo",
+            },
+        )
+    # This service has no accounts of its own: the Node API holds them. When a
+    # shared token is configured, only that API may write, so the service's own
+    # public hostname is not a way around the API's sign-in.
+    expected = service_token()
+    if write and expected and request.headers.get("x-attest-service") != expected:
+        return JSONResponse(
+            status_code=403,
+            content={
+                "detail": "this service only accepts writes from the API",
+                "mode": "service_token",
             },
         )
     return await call_next(request)
@@ -89,6 +112,7 @@ def health() -> dict[str, Any]:
         "llm": llm.provider().name,
         "llm_detail": llm.describe(),
         "read_only": read_only(),
+        "service_token_required": bool(service_token()),
     }
 
 
