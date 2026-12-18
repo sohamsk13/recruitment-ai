@@ -26,3 +26,8 @@ pgdata/
 # os noise
 .DS_Store
 Thumbs.db
+
+# test output
+coverage/
+*.lcov
+coverage-python.xml
