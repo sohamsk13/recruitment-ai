@@ -18,8 +18,10 @@ services:
         sync: false
       - key: ATTEST_ORG_SLUG
         value: northwind
+      # groq is what the hosted demo runs. A blueprint sync re-applies this file,
+      # so leaving it as none here silently turns the model off on the next sync.
       - key: ATTEST_LLM
-        value: none
+        value: groq
       # Writes are open, and gated by the shared service token below: the Node
       # API holds the accounts, this service only trusts the API. Set
       # ATTEST_READ_ONLY=1 instead to run this as a pure demo instance.
