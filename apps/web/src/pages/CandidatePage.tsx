@@ -127,7 +127,13 @@ export default function CandidatePage() {
               <div className="min-w-0">
                 <div className="truncate text-sm font-semibold text-mist-100">{candidate.full_name}</div>
                 <div className="truncate text-2xs text-mist-500">
-                  {candidate.headline} · {candidate.years_experience ? `${Number(candidate.years_experience).toFixed(1)} yrs` : "—"}
+                  {candidate.headline} ·{" "}
+                  {/* A CV with no dated roles parses to zero years, which is not
+                      the same thing as a candidate with no experience: say so
+                      rather than printing "0.0 yrs". */}
+                  {Number(candidate.years_experience ?? 0) > 0
+                    ? `${Number(candidate.years_experience).toFixed(1)} yrs`
+                    : "years not stated"}
                 </div>
               </div>
               <Pill tone="strong" className="ml-auto">AI parsed</Pill>
