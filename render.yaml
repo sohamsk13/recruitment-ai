@@ -22,6 +22,8 @@ services:
       # so leaving it as none here silently turns the model off on the next sync.
       - key: ATTEST_LLM
         value: groq
+      - key: ATTEST_LLM_MODEL
+        value: openai/gpt-oss-120b
       # Writes are open, and gated by the shared service token below: the Node
       # API holds the accounts, this service only trusts the API. Set
       # ATTEST_READ_ONLY=1 instead to run this as a pure demo instance.

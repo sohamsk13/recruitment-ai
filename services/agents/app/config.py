@@ -28,7 +28,10 @@ GROQ_BASE_URL = _env("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
 OPENAI_API_KEY = _env("OPENAI_API_KEY", "")
 ANTHROPIC_API_KEY = _env("ANTHROPIC_API_KEY", "")
 DEFAULT_MODELS = {
-    "groq": "llama-3.3-70b-versatile",
+    # The llama models on Groq are enterprise-only on a free key: they answer 404
+    # "does not exist or you do not have access to it". gpt-oss-120b is the
+    # production model a free key can actually call.
+    "groq": "openai/gpt-oss-120b",
     "openai": "gpt-4o-mini",
     "anthropic": "claude-3-5-haiku-latest",
 }
