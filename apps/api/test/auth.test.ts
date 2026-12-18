@@ -138,7 +138,9 @@ describe("sign-in", () => {
 describe("the write gate", () => {
   it("lets a signed-in recruiter write and refuses an anonymous one", async () => {
     const previous = process.env.NODE_ENV;
+    const previousSecret = process.env.AUTH_SECRET;
     process.env.NODE_ENV = "production";
+    process.env.AUTH_SECRET = "t".repeat(40);
     const app = await buildApp();
     try {
       const anonymous = await app.inject({
@@ -183,7 +185,25 @@ describe("the write gate", () => {
       if (jobId) await rows("delete from jobs where id = $1", [jobId]);
     } finally {
       process.env.NODE_ENV = previous;
+      if (previousSecret === undefined) delete process.env.AUTH_SECRET;
+      else process.env.AUTH_SECRET = previousSecret;
       await app.close();
+    }
+  });
+
+  it("refuses to start in production without a real secret", async () => {
+    const previous = process.env.NODE_ENV;
+    const previousSecret = process.env.AUTH_SECRET;
+    process.env.NODE_ENV = "production";
+    delete process.env.AUTH_SECRET;
+    try {
+      await expect(buildApp()).rejects.toThrow(/AUTH_SECRET/);
+      process.env.AUTH_SECRET = "too-short";
+      await expect(buildApp()).rejects.toThrow(/AUTH_SECRET/);
+    } finally {
+      process.env.NODE_ENV = previous;
+      if (previousSecret === undefined) delete process.env.AUTH_SECRET;
+      else process.env.AUTH_SECRET = previousSecret;
     }
   });
 });

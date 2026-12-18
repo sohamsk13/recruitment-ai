@@ -31,11 +31,17 @@ install:       ## install both runtimes' dependencies
 
 test: test-agents test-api
 
+# Coverage is reported, not chased: the numbers in the README come from these
+# two commands, run against a real Postgres.
 test-agents:
-	PYTHONPATH=services/agents:. python3 -m pytest services/agents/tests -q
+	PYTHONPATH=services/agents:. python3 -m pytest services/agents/tests -q \
+		--cov=services/agents/app --cov-report=term
 
 test-api:
-	cd apps/api && npm test
+	cd apps/api && npx vitest run --coverage
+
+screenshots:    ## phone (390x844, 360x800) and desktop shots of the cockpit
+	/tmp/pwvenv/bin/python scripts/screenshots.py $(JOB) $(CAND)
 
 eval:          ## precision@5 against the hand-labelled golden sets
 	PYTHONPATH=services/agents:. python3 scripts/eval.py

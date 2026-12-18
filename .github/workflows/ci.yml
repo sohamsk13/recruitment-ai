@@ -1,0 +1,144 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python:
+    name: agents (pytest + coverage)
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: attest
+          POSTGRES_PASSWORD: attest
+          POSTGRES_DB: attest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U attest -d attest"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://attest:attest@127.0.0.1:5432/attest
+      ATTEST_ORG_SLUG: northwind
+      ATTEST_LLM: none
+      PYTHONPATH: services/agents:.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/agents/requirements.txt pytest pytest-cov httpx
+      - name: Migrate
+        run: |
+          for file in db/migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$file"
+          done
+      - name: Seed the synthetic pool
+        run: python -m seed.seed --reset
+      - name: Verify the seed is intact
+        run: python -m seed.seed --check
+      - name: Tests with coverage
+        run: |
+          pytest services/agents/tests -q \
+            --cov=services/agents/app --cov-report=term --cov-report=xml:coverage-python.xml \
+            --cov-fail-under=75
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-python
+          path: coverage-python.xml
+
+  api:
+    name: api (vitest + coverage)
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: attest
+          POSTGRES_PASSWORD: attest
+          POSTGRES_DB: attest
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U attest -d attest"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgresql://attest:attest@127.0.0.1:5432/attest
+      ATTEST_ORG_SLUG: northwind
+      ATTEST_LLM: none
+      AGENTS_URL: http://127.0.0.1:8001
+      AUTH_SECRET: ci-secret-that-is-long-enough-to-sign-cookies-32
+      PYTHONPATH: services/agents:.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/api/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install the API
+        working-directory: apps/api
+        run: npm ci
+      - name: Install the agent service, which the API tests call
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r services/agents/requirements.txt
+      - name: Migrate and seed
+        run: |
+          for file in db/migrations/*.sql; do
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$file"
+          done
+          python -m seed.seed --reset
+      - name: Typecheck
+        working-directory: apps/api
+        run: npx tsc --noEmit -p tsconfig.json
+      - name: Start the agent service
+        run: |
+          python -m uvicorn app.main:app --app-dir services/agents --host 127.0.0.1 --port 8001 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:8001/health && break
+            sleep 2
+          done
+      - name: Tests with coverage
+        working-directory: apps/api
+        run: npx vitest run --coverage --coverage.thresholds.lines=55
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-api
+          path: apps/api/coverage
+
+  web:
+    name: cockpit (typecheck + build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install
+        working-directory: apps/web
+        run: npm ci
+      - name: Typecheck
+        working-directory: apps/web
+        run: npx tsc --noEmit -p tsconfig.json
+      - name: Build
+        working-directory: apps/web
+        run: npm run build
