@@ -5,6 +5,7 @@ import { z } from "zod";
 import { agents } from "./agents.js";
 import {
   SESSION_COOKIE,
+  assertAuthConfigured,
   clearedCookie,
   cookieValue,
   hashPassword,
@@ -48,6 +49,8 @@ const JOB_COLUMNS = `j.id, j.title, j.company, j.location, j.work_mode, j.senior
   j.raw_jd, j.created_at, j.analyzed_at`;
 
 export async function buildApp(): Promise<FastifyInstance> {
+  // Fails before the first request rather than at the first sign-in.
+  assertAuthConfigured();
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
 
   // The cockpit is served from another origin, so it sends a cookie: the API has

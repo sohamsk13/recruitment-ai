@@ -6,6 +6,7 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 
 import Donut from "../components/Donut";
 import PageHeader from "../components/PageHeader";
+import { useSession } from "../lib/session";
 import { Highlighted, Pill } from "../components/ui";
 import { api, extended } from "../lib/api";
 
@@ -41,6 +42,7 @@ export default function CandidatePage() {
   const job = jobs?.find((row) => row.id === jobId);
   const { data: similar } = useQuery({ queryKey: ["similar", id], queryFn: () => extended.similar(id) });
   const { data: ranked } = useQuery({ queryKey: ["ranked", jobId], queryFn: () => api.ranked(jobId) });
+  const { canWrite } = useSession();
 
   const decide = useMutation({
     mutationFn: (decision: "shortlist" | "hold" | "reject") =>
@@ -115,7 +117,7 @@ export default function CandidatePage() {
         }
       />
 
-      <div className="grid grid-cols-[288px_1fr_312px] items-start gap-4 px-6 py-4">
+      <div className="grid grid-cols-1 items-start gap-4 px-4 py-4 lg:grid-cols-[288px_1fr] xl:grid-cols-[288px_1fr_312px] sm:px-6">
         <div className="flex flex-col gap-3">
           <section className="panel p-3.5">
             <div className="flex items-center gap-2.5">
@@ -163,7 +165,14 @@ export default function CandidatePage() {
             <h2 className="text-2xs font-medium uppercase tracking-wide text-mist-600">Matching details</h2>
             <div className="mt-1 divide-y divide-ink-800">
               <Row label="Matched on" value={new Date(score?.computed_at ?? Date.now()).toLocaleDateString("en-IN")} />
-              <Row label="Engine" value="deterministic + citations" />
+              <Row
+                label="Engine"
+                value={
+                  score?.engine && score.engine !== "deterministic"
+                    ? `${score.engine} + citations`
+                    : "deterministic + citations"
+                }
+              />
               <Row label="Embeddings" value="bge-small-en-v1.5 · 384d" />
               <Row label="Vector search" value="pgvector · cosine" />
               <Row label="Citation guard" value="enforced in Postgres" />
@@ -420,10 +429,10 @@ export default function CandidatePage() {
         </div>
       </div>
 
-      <div className="sticky bottom-0 border-t border-ink-700 bg-ink-900/95 px-6 py-2.5 backdrop-blur">
-        <div className="flex items-center gap-3">
+      <div className="sticky bottom-0 border-t border-ink-700 bg-ink-900/95 px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] backdrop-blur sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <Sparkles size={14} className="shrink-0 text-iris-500" />
-          <div className="min-w-0 flex-1">
+          <div className="order-first min-w-0 flex-1 basis-full sm:order-none sm:basis-0">
             <div className="text-2xs font-medium text-mist-100">AI recommendation</div>
             <div className="truncate text-2xs text-mist-500">
               {score?.summary ?? "No recommendation until this candidate is screened against a requisition."}
@@ -432,10 +441,17 @@ export default function CandidatePage() {
           <button
             className="btn border-iris-500 bg-iris-500 text-white hover:bg-iris-600 hover:text-white"
             onClick={() => decide.mutate("shortlist")}
+            disabled={!canWrite || decide.isPending}
+            title={canWrite ? undefined : "Sign in to move a candidate"}
           >
             Add to shortlist
           </button>
-          <button className="btn" onClick={() => decide.mutate("hold")}>
+          <button
+            className="btn"
+            onClick={() => decide.mutate("hold")}
+            disabled={!canWrite || decide.isPending}
+            title={canWrite ? undefined : "Sign in to move a candidate"}
+          >
             Move to review
           </button>
           <button className="btn" onClick={() => decide.mutate("reject")}>

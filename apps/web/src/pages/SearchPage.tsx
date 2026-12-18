@@ -25,7 +25,7 @@ export default function SearchPage() {
         title="Semantic search"
         subtitle={<span className="text-2xs text-mist-600">hybrid retrieval over resume chunks</span>}
       />
-      <div className="px-6 py-4">
+      <div className="px-4 py-4 sm:px-6">
         <p className="max-w-[760px] text-2xs text-mist-500">
           Cosine similarity from local embeddings blended with keyword rank. Results are passages, not
           profiles, so every hit already carries its evidence.

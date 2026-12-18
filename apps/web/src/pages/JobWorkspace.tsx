@@ -32,7 +32,7 @@ function WorkflowCanvas({ run }: { run: Run | null }) {
           {run?.engine === "deterministic" ? "deterministic engine" : run?.engine} · checkpoints after every node
         </span>
       </div>
-      <div className="canvas-grid overflow-x-auto px-4 py-4">
+      <div className="canvas-grid overflow-x-auto px-2 py-3 sm:px-4 sm:py-4">
         <div className="flex flex-wrap items-stretch gap-2">
           {NODE_META.map((node, index) => {
             const step = byNode.get(node.key);
@@ -144,7 +144,7 @@ function PipelineProgress({ jobId }: { jobId: string }) {
           />
         ))}
       </div>
-      <div className="mt-2 grid grid-cols-3 gap-1.5">
+      <div className="mt-2 grid grid-cols-2 gap-1.5 sm:grid-cols-3">
         {counts.map((row) => (
           <div key={row.stage} className="rounded-md bg-ink-850 px-2 py-1.5">
             <div className="text-[10px] capitalize text-mist-600">{row.stage}</div>
@@ -256,7 +256,7 @@ export default function JobWorkspace() {
 
         <WorkflowCanvas run={latestRun} />
 
-        <div className="mt-4 grid grid-cols-[1fr_430px] items-start gap-4">
+        <div className="mt-4 grid grid-cols-1 items-start gap-4 xl:grid-cols-[1fr_430px]">
           <section className="panel overflow-hidden">
             <div className="flex items-center justify-between border-b border-ink-700 px-4 py-2.5">
               <h2 className="text-[15px] font-medium text-mist-100">Job description</h2>

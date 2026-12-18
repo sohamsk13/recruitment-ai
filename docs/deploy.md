@@ -79,10 +79,16 @@ Environment:
 ```
 DATABASE_URL=postgresql://...neon.tech/attest?sslmode=require
 ATTEST_ORG_SLUG=northwind
-ATTEST_LLM=none
-# optional, only for the model layer:
-# OPENAI_API_KEY=...
+ATTEST_LLM=groq
+GROQ_API_KEY=<from the provider dashboard>
+ATTEST_READ_ONLY=0
+ATTEST_SERVICE_TOKEN=<the same value as the API's>
 ```
+
+With `ATTEST_LLM=groq` the model proposes candidate claims and extra JD
+competencies, and everything it proposes still has to pass the citation gate.
+Without a key the service runs deterministically, which is a supported mode: the
+cockpit reports which engine produced a result.
 
 It is read-only too. This service also writes (ingest, screening runs, JD
 analysis) and a Render web service has a public URL, so it refuses every write
@@ -119,15 +125,27 @@ Environment:
 DATABASE_URL=postgresql://...neon.tech/attest?sslmode=require
 AGENTS_URL=https://<the agents service>.onrender.com
 ATTEST_ORG_SLUG=northwind
-ATTEST_READ_ONLY=1
+ATTEST_READ_ONLY=0
+AUTH_SECRET=<openssl rand -hex 32>
+ATTEST_SERVICE_TOKEN=<openssl rand -hex 24>
+WEB_ORIGIN=https://<the static site>.onrender.com
 ```
 
-The API is read-only whenever `NODE_ENV=production`, which the image sets, so
-the hosted service answers 403 to every write (ingest, triage, stage moves,
-erase) and serves reads only. `ATTEST_READ_ONLY=1` is set here as well to make
-the intent visible in the dashboard; `ATTEST_READ_ONLY=0` is ignored in
-production, and only unlocks writes locally. `/api/health` reports
-`read_only: true`, which is the quickest way to confirm a deployment.
+`WEB_ORIGIN` matters: the cockpit sends a cookie, so the API has to name its
+origins rather than reflect any caller.
+
+Reads are public so a shared link works for a visitor. Every write needs a
+session: `POST /api/auth/login` sets an HttpOnly cookie signed with
+`AUTH_SECRET`, and an anonymous write answers 401. `AUTH_SECRET` must be at least
+32 characters; in production the API refuses to start without it rather than fall
+back to a value that is in this repository, which would let anyone forge a
+session for any user id. `ATTEST_READ_ONLY=1` closes every write instead, signed
+in or not, for a pure demo instance.
+
+`/api/health` reports `read_only` and `auth_required`, which is the quickest way
+to confirm a deployment. The agent service has no accounts of its own: it takes
+writes only from the API, carrying `ATTEST_SERVICE_TOKEN`, so its public hostname
+is not a way around the sign-in.
 
 The API reflects the caller's origin (`origin: true` in `@fastify/cors`), so the
 cockpit needs no allow-list, and a preflight from the cockpit's origin answers

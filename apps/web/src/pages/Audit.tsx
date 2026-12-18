@@ -13,7 +13,7 @@ export default function Audit() {
         title="Audit trail"
         subtitle={<span className="text-2xs text-mist-600">every score, weight change and decision, with who and when</span>}
       />
-      <div className="px-6 py-4">
+      <div className="px-4 py-4 sm:px-6">
         <div className="panel overflow-hidden">
           <div className="flex items-center gap-3 border-b border-ink-700 px-4 py-2 text-3xs uppercase tracking-wide text-mist-600">
             <span className="w-[124px] shrink-0">when</span>

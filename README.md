@@ -216,26 +216,29 @@ Render free instances, Postgres with pgvector on Neon or Supabase. Free tier
 throughout, including what each free tier actually costs in cold starts, memory
 and storage.
 
-### The hosted demo is read-only, and there is no authentication
+### Who can write
 
-There is no login. Every visitor to a hosted instance is the same seeded
-recruiter, and the API can write: ingest, triage decisions, stage moves, erase.
-That is fine over the synthetic pool and unacceptable for real people, so a
-hosted instance is read-only by default. The Node API refuses every write when
-`NODE_ENV=production` (which the image sets), and the Python service does the
-same whenever it looks hosted (Render, Fly, Cloud Run and friends set a marker),
-so neither one can be written to from the internet. `ATTEST_READ_ONLY=0` does
-not unlock a hosted instance; the opt-out exists for local development only.
-Both `/api/health` and `/health` report `read_only`, which is the quickest way to
-check a deployment. Treat a shared demo as read-only over
-synthetic candidates, and never point any instance at real candidate data or
-upload a real resume to it.
+Reading is open: anyone with the link can browse the pool, the requisitions and
+the evidence, which is what makes the demo worth sharing. Writing needs an
+account. `POST /api/auth/login` sets an HttpOnly session cookie (scrypt password
+hashes, HMAC-signed sessions, eight failed attempts from one address locks that
+address for fifteen minutes), and every write answers 401 without it. The
+intelligence service has no accounts of its own, so it accepts writes only from
+the API, carrying a shared `ATTEST_SERVICE_TOKEN`; its public hostname is not a
+way around the API's sign-in.
+
+`ATTEST_READ_ONLY=1` still exists for a pure demo instance: it closes every write
+on both services whoever asks. Both `/api/health` and `/health` report
+`read_only` and `auth_required`, which is the quickest way to check a deployment.
+Point any instance at synthetic candidates only: the demo pool is fabricated, and
+the app has no data-retention features you would want around a real resume.
 
 ## Tests and evaluation
 
 ```bash
-make test       # 43 pytest tests + 9 API tests
+make test       # 56 pytest tests + 23 API tests, against a real Postgres
 make eval       # precision@5 against hand-labelled shortlists
+make e2e        # the three demo flows in a browser
 ```
 
 The API tests call the agents service over HTTP on `:8001`, so run them with

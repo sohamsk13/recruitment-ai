@@ -64,7 +64,7 @@ export default function Copilot() {
           </select>
         }
       />
-      <div className="mx-auto max-w-[860px] px-6 py-5">
+      <div className="mx-auto max-w-[860px] px-4 py-4 sm:px-6 sm:py-5">
         <div className="panel p-4">
           <div className="flex items-center gap-2 text-2xs text-mist-500">
             <Sparkles size={12} className="text-iris-500" />

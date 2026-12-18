@@ -87,7 +87,7 @@ export default function Graph() {
           </>
         }
       />
-      <div className="grid grid-cols-[1fr_280px] items-start gap-4 px-6 py-4">
+      <div className="grid grid-cols-1 items-start gap-4 px-4 py-4 sm:px-6 xl:grid-cols-[1fr_280px]">
         <section className="panel overflow-hidden">
           <svg width={width} height={height} className="block">
             {edges.map((edge) => {

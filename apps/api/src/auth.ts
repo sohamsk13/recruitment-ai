@@ -24,18 +24,33 @@ export type SessionUser = {
   org_id: string;
 };
 
-function secret(): string {
+const MIN_SECRET_LENGTH = 32;
+const DEV_SECRET = "attest-development-secret-do-not-use-in-production";
+
+/** Refuse to serve writes without a real secret.
+ *
+ * The fallback below is in a public repository, so a hosted instance that ran on
+ * it could have a session cookie forged for any user id. A warning on stderr is
+ * not a defence: this throws at startup instead, and every signing call throws
+ * too, so there is no path where a production process signs with the literal. */
+export function assertAuthConfigured(): void {
   const configured = process.env.AUTH_SECRET ?? "";
-  if (configured.length >= 32) return configured;
-  // Local development only. A hosted instance without AUTH_SECRET would mint
-  // sessions that die with the process, which is a worse failure than refusing
-  // to start, so it is allowed but noisy.
+  if (configured.length >= MIN_SECRET_LENGTH) return;
   if (process.env.NODE_ENV === "production") {
-    process.stderr.write(
-      "AUTH_SECRET is missing or shorter than 32 characters: sessions will not survive a restart\n",
+    throw new Error(
+      `AUTH_SECRET must be set to at least ${MIN_SECRET_LENGTH} characters in production; ` +
+        "refusing to start rather than sign sessions with a value that is in the repository",
     );
   }
-  return "attest-development-secret-do-not-use-in-production";
+}
+
+function secret(): string {
+  const configured = process.env.AUTH_SECRET ?? "";
+  if (configured.length >= MIN_SECRET_LENGTH) return configured;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("AUTH_SECRET is not configured");
+  }
+  return DEV_SECRET;
 }
 
 export function hashPassword(password: string): string {

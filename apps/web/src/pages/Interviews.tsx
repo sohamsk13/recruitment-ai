@@ -34,8 +34,8 @@ export default function Interviews() {
           </>
         }
       />
-      <div className="px-6 py-4">
-        <div className="mb-3 grid grid-cols-3 gap-3">
+      <div className="px-4 py-4 sm:px-6">
+        <div className="mb-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
           {[
             {
               label: "Scheduled",

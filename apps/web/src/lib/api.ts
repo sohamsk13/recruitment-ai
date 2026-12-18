@@ -137,7 +137,9 @@ export type Bundle = {
   documents: { id: string; filename: string | null; text: string }[];
   competencies: (Competency & { evidence: Evidence[] })[];
   other_evidence: { slug: string; evidence: Evidence[] }[];
-  score: RankedCandidate | null;
+  /** candidate_scores carries the engine that produced the score, so the
+   * cockpit can say whether a model or the deterministic path scored it. */
+  score: (RankedCandidate & { engine?: string }) | null;
   flags: {
     id: string;
     kind: string;
@@ -188,20 +190,59 @@ export function apiUrl(path: string): string {
   return `${API_BASE}${path}`;
 }
 
+export class ApiError extends Error {
+  status: number;
+  mode?: "demo" | "auth_required" | "service_token";
+
+  constructor(message: string, status: number, mode?: ApiError["mode"]) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.mode = mode;
+  }
+}
+
+/** True when a write was refused because nobody is signed in. The cockpit uses
+ * this to offer the sign-in screen instead of an error nobody can act on. */
+export function isSignInRequired(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(apiUrl(path), {
     ...init,
+    credentials: "include",
     headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });
   if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.error ?? `request failed: ${response.status}`);
+    const body = (await response.json().catch(() => ({}))) as {
+      error?: string;
+      mode?: ApiError["mode"];
+    };
+    throw new ApiError(
+      body.error ?? `request failed: ${response.status}`,
+      response.status,
+      body.mode,
+    );
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }
 
+export type Session = {
+  user: { id: string; email: string; name: string; role: string } | null;
+  read_only: boolean;
+  requires_auth: boolean;
+};
+
 export const api = {
+  session: () => request<Session>("/auth/session"),
+  login: (email: string, password: string) =>
+    request<{ user: NonNullable<Session["user"]> }>("/auth/login", {
+      method: "POST",
+      body: JSON.stringify({ email, password }),
+    }),
+  logout: () => request<{ ok: boolean }>("/auth/logout", { method: "POST" }),
   jobs: () => request<Job[]>("/jobs"),
   job: (id: string) => request<{ job: Job; competencies: Competency[]; runs: Run[] }>(`/jobs/${id}`),
   ranked: (id: string) => request<RankedCandidate[]>(`/jobs/${id}/ranked`),

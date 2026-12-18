@@ -42,7 +42,7 @@ export default function Settings() {
   return (
     <>
       <PageHeader crumbs={[{ label: "Governance" }]} title="Settings" />
-      <div className="grid max-w-[1000px] grid-cols-2 gap-4 px-6 py-4">
+      <div className="grid max-w-[1000px] grid-cols-1 gap-4 px-4 py-4 sm:px-6 lg:grid-cols-2">
         <Section title="Organisation">
           <div className="divide-y divide-ink-800">
             <Row label="Name">{me?.organization?.name}</Row>

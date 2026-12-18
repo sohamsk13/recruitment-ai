@@ -106,7 +106,7 @@ export default function Candidates() {
           </>
         }
       />
-      <div className="px-6 py-4">
+      <div className="px-4 py-4 sm:px-6">
         <div className="flex items-center gap-2">
           <div className="relative flex-1">
             <Search size={13} className="absolute left-3 top-2.5 text-mist-600" />

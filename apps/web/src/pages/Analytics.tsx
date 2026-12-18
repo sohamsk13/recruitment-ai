@@ -85,7 +85,7 @@ export default function Analytics() {
           </>
         }
       />
-      <div className="flex flex-wrap items-center gap-2 px-6 pt-4">
+      <div className="flex flex-wrap items-center gap-2 px-4 pt-4 sm:px-6">
         <Pill tone="strong">
           {scope ? `Scoped to ${scope.title}` : `All ${jobs?.length ?? 0} requisitions`}
         </Pill>
@@ -96,12 +96,12 @@ export default function Analytics() {
             : "counts span every requisition, so screening runs higher than one board"}
         </span>
       </div>
-      <div className="grid grid-cols-4 gap-3 px-6 pt-3">
+      <div className="grid grid-cols-2 gap-2.5 px-4 pt-3 sm:grid-cols-4 sm:gap-3 sm:px-6">
         {kpis.map((kpi) => (
           <MetricCard key={kpi.label} label={kpi.label} value={kpi.value} hint={kpi.note} icon={kpi.icon} />
         ))}
       </div>
-      <div className="grid grid-cols-2 gap-4 px-6 py-5">
+      <div className="grid grid-cols-1 gap-4 px-4 py-4 sm:px-6 sm:py-5 lg:grid-cols-2">
         <section className="panel p-4">
           <h2 className="text-[15px] font-medium text-mist-100">Stage funnel</h2>
           <div className="mt-3 space-y-2">

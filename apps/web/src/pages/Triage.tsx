@@ -98,11 +98,11 @@ export default function Triage() {
             </div>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button className="btn" onClick={() => setShowMedalists((value) => !value)}>
             <Medal size={12} /> Silver medallists
           </button>
-          <div className="flex items-center gap-1.5 text-2xs text-mist-600">
+          <div className="hidden items-center gap-1.5 text-2xs text-mist-600 sm:flex">
             <Keyboard size={12} />
             <span className="kbd">j</span>
             <span className="kbd">k</span> move
@@ -138,8 +138,8 @@ export default function Triage() {
         </div>
       ) : null}
 
-      <div className="grid min-h-0 flex-1 grid-cols-[360px_1fr]">
-        <div className="min-h-0 overflow-y-auto border-r border-ink-700">
+      <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[360px_1fr]">
+        <div className="min-h-0 overflow-y-auto border-ink-700 lg:border-r">
           {ranked.map((row, rowIndex) => {
             const active = rowIndex === index;
             const mustGaps = row.gaps.filter((gap) => gap.requirement === "must");
@@ -196,7 +196,7 @@ export default function Triage() {
           })}
         </div>
 
-        <div className="min-h-0 overflow-y-auto px-6 py-5">
+        <div className="min-h-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5">
           {!current ? null : (
             <>
               <div className="flex items-start justify-between gap-4">

@@ -34,8 +34,8 @@ export default function Dashboard() {
           </>
         }
       />
-      <div className="px-6 py-5">
-        <div className="grid grid-cols-5 gap-3">
+      <div className="px-4 py-4 sm:px-6 sm:py-5">
+        <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5 sm:gap-3">
           <MetricCard label="Open requisitions" value={data?.summary.open_jobs ?? 0} hint="live reqs" icon={Briefcase} />
           <MetricCard label="Candidates" value={data?.summary.candidates ?? 0} hint="in the pool" icon={Users} />
           <MetricCard
@@ -54,7 +54,7 @@ export default function Dashboard() {
           />
         </div>
 
-        <div className="mt-4 grid grid-cols-[1.5fr_1fr] gap-4">
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[1.5fr_1fr]">
           <div className="panel p-4">
             <div className="flex items-center justify-between">
               <h2 className="text-[15px] font-medium text-mist-100">Hiring pipeline</h2>

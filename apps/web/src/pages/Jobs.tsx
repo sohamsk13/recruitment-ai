@@ -66,7 +66,7 @@ export default function Jobs() {
           </>
         }
       />
-      <div className="px-6 py-4">
+      <div className="px-4 py-4 sm:px-6">
 
       {open ? (
         <div className="panel mt-4 p-4">

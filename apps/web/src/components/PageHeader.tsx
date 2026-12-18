@@ -17,7 +17,7 @@ export default function PageHeader({
 }) {
   return (
     <div className="border-b border-ink-700 bg-ink-950">
-      <div className="flex items-center justify-between px-6 py-4">
+      <div className="flex flex-col gap-3 px-4 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6 sm:py-4">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 text-3xs uppercase tracking-[0.08em] text-mist-600">
             {crumbs?.map((crumb) => (
@@ -34,15 +34,17 @@ export default function PageHeader({
             ))}
             <span className="text-mist-400">{title}</span>
           </div>
-          <div className="mt-0.5 flex items-center gap-2">
-            <h1 className="truncate text-title font-semibold tracking-tight text-mist-100">{title}</h1>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+            <h1 className="text-[22px] font-semibold tracking-tight text-mist-100 sm:truncate sm:text-title">
+              {title}
+            </h1>
             {subtitle}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">{actions}</div>
+        <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>
       </div>
       {tabs?.length ? (
-        <div className="flex items-center gap-1 px-4">
+        <div className="flex items-center gap-1 overflow-x-auto px-2 sm:px-4">
           {tabs.map((tab) => (
             <Link
               key={tab.to}

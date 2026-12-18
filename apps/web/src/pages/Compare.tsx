@@ -147,7 +147,7 @@ export default function Compare() {
         }
       />
 
-      <div className="mx-auto max-w-[1080px] px-6 py-4">
+      <div className="mx-auto max-w-[1080px] px-4 py-4 sm:px-6">
         {chosen.length === 0 ? (
           <div className="panel p-6 text-xs text-mist-500">
             Pick candidates from the shortlist to compare.
@@ -256,7 +256,7 @@ export default function Compare() {
                   )
                   .map(({ name, values }) => {
                     return (
-                    <div key={name} className="grid grid-cols-[150px_1fr] items-center gap-3">
+                    <div key={name} className="grid grid-cols-[110px_1fr] items-center gap-3 sm:grid-cols-[150px_1fr]">
                       <div className="truncate text-2xs text-mist-500">{name}</div>
                       <div className="space-y-1">
                         {values.map((value, index) => (

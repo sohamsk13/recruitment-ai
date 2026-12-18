@@ -20,11 +20,13 @@ services:
         value: northwind
       - key: ATTEST_LLM
         value: none
-      # This service writes too, and a Render web service has a public URL, so it
-      # is closed the same way. Render also sets RENDER=true, which is enough on
-      # its own; the variable makes the intent visible in the dashboard.
+      # Writes are open, and gated by the shared service token below: the Node
+      # API holds the accounts, this service only trusts the API. Set
+      # ATTEST_READ_ONLY=1 instead to run this as a pure demo instance.
       - key: ATTEST_READ_ONLY
-        value: "1"
+        value: "0"
+      - key: ATTEST_SERVICE_TOKEN
+        sync: false
 
   - type: web
     name: attest-api
@@ -39,10 +41,16 @@ services:
         sync: false
       - key: ATTEST_ORG_SLUG
         value: northwind
-      # Belt and braces: the API is read-only whenever NODE_ENV=production, which
-      # the image sets. This makes the intent visible in the dashboard as well.
+      # Reads are public so the demo link works for a visitor; every write needs
+      # a session. Set ATTEST_READ_ONLY=1 to close writes entirely instead.
       - key: ATTEST_READ_ONLY
-        value: "1"
+        value: "0"
+      - key: ATTEST_SERVICE_TOKEN
+        sync: false
+      - key: AUTH_SECRET
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
       - key: AGENTS_URL
         fromService:
           type: web
