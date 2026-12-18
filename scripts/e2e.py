@@ -216,14 +216,17 @@ def run(base: str, api_base: str) -> int:
 
         # 7. open the candidate and check a quote against its offsets
         bundle = bundle_for(api_base, candidate_id, job_id)
-        document = bundle["documents"][0]["text"]
+        # Each claim points at a document; a candidate can have more than one, so
+        # the text to slice is the one the claim names, not simply the first.
+        texts = {document["id"]: document["text"] for document in bundle["documents"]}
         quotes = [
             row
             for competency in bundle["competencies"]
             for row in competency["evidence"]
         ]
-        offsets_hold = all(
-            document[row["start_offset"]:row["end_offset"]] == row["quote"] for row in quotes
+        offsets_hold = bool(quotes) and all(
+            texts[row["document_id"]][row["start_offset"]:row["end_offset"]] == row["quote"]
+            for row in quotes
         )
         step(
             "every quote sits exactly at its recorded offsets",

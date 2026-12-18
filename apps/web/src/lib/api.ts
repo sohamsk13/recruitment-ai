@@ -259,14 +259,18 @@ function sessionToken(): string | null {
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const token = sessionToken();
+  // Only claim a JSON body when there is one: Fastify answers 400 "Body cannot be
+  // empty when content-type is set to application/json", which is what happened
+  // to every analyze call from the cockpit and left the competency graph empty.
+  const headers: Record<string, string> = {
+    ...(init?.body !== undefined ? { "content-type": "application/json" } : {}),
+    ...(token ? { authorization: `Bearer ${token}` } : {}),
+    ...((init?.headers as Record<string, string> | undefined) ?? {}),
+  };
   const response = await fetch(apiUrl(path), {
     ...init,
     credentials: "include",
-    headers: {
-      "content-type": "application/json",
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-      ...(init?.headers ?? {}),
-    },
+    headers,
   });
   if (!response.ok) {
     const body = (await response.json().catch(() => ({}))) as {
