@@ -10,6 +10,7 @@ from typing import Any
 
 from . import db, embed, jd as jd_module, llm, rank
 from .extract import extract
+from .skills import SKILLS
 
 
 def _audit(cur, org_id: str, actor: str, action: str, entity_type: str,
@@ -96,6 +97,12 @@ def ingest_candidate(payload: dict[str, Any], actor: str = "agent:ingest") -> di
         document_id = cur.fetchone()["id"]
 
         inserted = 0
+        model_rows: list[dict] = []
+        gate = llm.GateReport()
+        if llm.provider().available:
+            model_rows, gate = llm.propose_claims(
+                text, list(SKILLS), parsed["skills"]
+            )
         for row in parsed["evidence"]:
             cur.execute(
                 """insert into evidence
@@ -108,9 +115,25 @@ def ingest_candidate(payload: dict[str, Any], actor: str = "agent:ingest") -> di
                  row["confidence"], payload.get("extractor", "deterministic")),
             )
             inserted += cur.rowcount
+        model_inserted = 0
+        extractor = f"model:{llm.provider().name}"
+        for row in model_rows:
+            cur.execute(
+                """insert into evidence
+                     (org_id, candidate_id, document_id, slug, quote, start_offset,
+                      end_offset, section, strength, confidence, extractor)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   on conflict (document_id, slug, start_offset) do nothing""",
+                (org, candidate_id, document_id, row["slug"], row["quote"],
+                 row["start_offset"], row["end_offset"], row["section"], row["strength"],
+                 row["confidence"], extractor),
+            )
+            model_inserted += cur.rowcount
         chunk_count = embed.store_chunks(cur, document_id, candidate_id, text)
         _audit(cur, org, actor, "candidate.ingest", "candidate", candidate_id,
-               {"document_id": document_id, "evidence": inserted, "chunks": chunk_count})
+               {"document_id": document_id, "evidence": inserted, "chunks": chunk_count,
+                "model_evidence": model_inserted, "model_proposed": gate.proposed,
+                "model_rejected": gate.rejected})
 
     return {
         "candidate_id": candidate_id,
@@ -120,6 +143,15 @@ def ingest_candidate(payload: dict[str, Any], actor: str = "agent:ingest") -> di
         "chunks": chunk_count,
         "skills": parsed["skills"],
         "projects": parsed["projects"],
+        "llm": {
+            "provider": llm.provider().name,
+            "model": getattr(llm.provider(), "model", None),
+            "proposed": gate.proposed,
+            "accepted": model_inserted,
+            "rejected": gate.rejected,
+            "reasons": gate.reasons[:5],
+            "tokens": gate.tokens,
+        },
     }
 
 
@@ -294,7 +326,7 @@ def candidate_bundle(candidate_id: str, job_id: str | None = None) -> dict[str, 
         documents = cur.fetchall()
         cur.execute(
             """select slug, quote, start_offset, end_offset, section, strength,
-                      confidence, document_id, id
+                      confidence, document_id, id, extractor
                from evidence where candidate_id = %s order by start_offset""",
             (candidate_id,),
         )

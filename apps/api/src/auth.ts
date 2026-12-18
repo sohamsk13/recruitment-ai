@@ -1,0 +1,135 @@
+/** Accounts and sessions.
+ *
+ * No auth library: a password hash and a signed cookie are about forty lines of
+ * node:crypto, and every dependency this project adds has to be justified. The
+ * password is scrypt with a per-user salt; the session is a JSON payload signed
+ * with HMAC-SHA256 and carried in an HttpOnly cookie, so a script on the page
+ * cannot read it.
+ */
+
+import { createHmac, randomBytes, scryptSync, timingSafeEqual } from "node:crypto";
+
+import { row } from "./db.js";
+
+export const SESSION_COOKIE = "attest_session";
+export const SESSION_TTL_SECONDS = 60 * 60 * 24 * 7;
+
+const SCRYPT = { N: 16384, r: 8, p: 1, keylen: 64 } as const;
+
+export type SessionUser = {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  org_id: string;
+};
+
+function secret(): string {
+  const configured = process.env.AUTH_SECRET ?? "";
+  if (configured.length >= 32) return configured;
+  // Local development only. A hosted instance without AUTH_SECRET would mint
+  // sessions that die with the process, which is a worse failure than refusing
+  // to start, so it is allowed but noisy.
+  if (process.env.NODE_ENV === "production") {
+    process.stderr.write(
+      "AUTH_SECRET is missing or shorter than 32 characters: sessions will not survive a restart\n",
+    );
+  }
+  return "attest-development-secret-do-not-use-in-production";
+}
+
+export function hashPassword(password: string): string {
+  const salt = randomBytes(16);
+  const derived = scryptSync(password, salt, SCRYPT.keylen, {
+    N: SCRYPT.N,
+    r: SCRYPT.r,
+    p: SCRYPT.p,
+  });
+  return [
+    "scrypt",
+    SCRYPT.N,
+    SCRYPT.r,
+    SCRYPT.p,
+    salt.toString("base64url"),
+    derived.toString("base64url"),
+  ].join("$");
+}
+
+export function verifyPassword(password: string, stored: string): boolean {
+  const parts = stored.split("$");
+  if (parts.length !== 6 || parts[0] !== "scrypt") return false;
+  const [, n, r, p, salt, digest] = parts;
+  const expected = Buffer.from(digest, "base64url");
+  const derived = scryptSync(password, Buffer.from(salt, "base64url"), expected.length, {
+    N: Number(n),
+    r: Number(r),
+    p: Number(p),
+  });
+  return derived.length === expected.length && timingSafeEqual(derived, expected);
+}
+
+function b64(value: string): string {
+  return Buffer.from(value, "utf8").toString("base64url");
+}
+
+export function signSession(userId: string, now = Date.now()): string {
+  const payload = b64(
+    JSON.stringify({ sub: userId, exp: Math.floor(now / 1000) + SESSION_TTL_SECONDS }),
+  );
+  const mac = createHmac("sha256", secret()).update(payload).digest("base64url");
+  return `${payload}.${mac}`;
+}
+
+export function readSession(token: string | undefined, now = Date.now()): string | null {
+  if (!token || !token.includes(".")) return null;
+  const [payload, mac] = token.split(".");
+  const expected = createHmac("sha256", secret()).update(payload).digest("base64url");
+  const a = Buffer.from(mac);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) return null;
+  try {
+    const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as {
+      sub?: string;
+      exp?: number;
+    };
+    if (!parsed.sub || !parsed.exp) return null;
+    if (parsed.exp * 1000 < now) return null;
+    return parsed.sub;
+  } catch {
+    return null;
+  }
+}
+
+export function cookieValue(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return undefined;
+}
+
+export function sessionCookie(token: string, secure: boolean): string {
+  const flags = [
+    `${SESSION_COOKIE}=${token}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${SESSION_TTL_SECONDS}`,
+  ];
+  if (secure) flags.push("Secure");
+  return flags.join("; ");
+}
+
+export function clearedCookie(): string {
+  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+}
+
+export async function userForToken(token: string | undefined): Promise<SessionUser | null> {
+  const userId = readSession(token);
+  if (!userId) return null;
+  return row<SessionUser>(
+    "select id, email, name, role, org_id from users where id = $1 and disabled_at is null",
+    [userId],
+  );
+}

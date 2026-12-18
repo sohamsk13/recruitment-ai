@@ -15,8 +15,21 @@ ORG_SLUG = _env("ATTEST_ORG_SLUG", "northwind")
 RECRUITER_EMAIL = _env("ATTEST_RECRUITER_EMAIL", "asha.rao@northwind.example")
 EMBED_MODEL = _env("ATTEST_EMBED_MODEL", "BAAI/bge-small-en-v1.5")
 EMBED_DIM = int(_env("ATTEST_EMBED_DIM", "384"))
-LLM_PROVIDER = _env("ATTEST_LLM", "none")          # none | openai | anthropic
-LLM_MODEL = _env("ATTEST_LLM_MODEL", "gpt-4o-mini")
+# The model layer. ATTEST_LLM=none keeps everything deterministic; groq, openai
+# and anthropic are the three wire formats this service speaks. Whatever the
+# model proposes still has to pass the citation gate in llm.py, and a provider
+# that errors or rate-limits degrades to the deterministic path instead of
+# failing the request.
+LLM_PROVIDER = _env("ATTEST_LLM", "none").strip().lower()   # none | groq | openai | anthropic
+LLM_MODEL = _env("ATTEST_LLM_MODEL", "")
+LLM_TIMEOUT = float(_env("ATTEST_LLM_TIMEOUT", "45"))
+GROQ_API_KEY = _env("GROQ_API_KEY", "")
+GROQ_BASE_URL = _env("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
 OPENAI_API_KEY = _env("OPENAI_API_KEY", "")
 ANTHROPIC_API_KEY = _env("ANTHROPIC_API_KEY", "")
+DEFAULT_MODELS = {
+    "groq": "llama-3.3-70b-versatile",
+    "openai": "gpt-4o-mini",
+    "anthropic": "claude-3-5-haiku-latest",
+}
 PAUSE_AFTER = _env("ATTEST_PAUSE_AFTER", "")        # node name, for resumability demos

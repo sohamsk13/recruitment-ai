@@ -14,6 +14,7 @@ from typing import Any, Callable
 
 from . import config, db, embed, llm, pipeline, verify
 from .extract import extract
+from .skills import SKILLS
 
 NODES = ["plan", "load_candidates", "extract", "score", "verify", "explain", "finalize"]
 MAX_ATTEMPTS = 3
@@ -46,8 +47,13 @@ def _set(run_id: str, **fields) -> None:
                (*fields.values(), run_id))
 
 
-def _ensure_evidence(candidate_id: str, org_id: str) -> int:
-    """Extract claims for any document that has none yet. Idempotent."""
+def _ensure_evidence(candidate_id: str, org_id: str) -> dict[str, int]:
+    """Extract claims for any document that has none yet. Idempotent.
+
+    The deterministic extractor runs first and always. When a model is
+    configured it proposes further claims through the same citation gate, and
+    those rows are marked with the extractor that produced them so the cockpit
+    can say which engine a claim came from."""
     documents = db.fetch_all(
         """select d.id, d.text,
                   (select count(*) from evidence e where e.document_id = d.id) as claims,
@@ -56,6 +62,9 @@ def _ensure_evidence(candidate_id: str, org_id: str) -> int:
         (candidate_id,),
     )
     added = 0
+    model_added = 0
+    proposed = 0
+    rejected = 0
     for document in documents:
         if document["claims"] == 0:
             parsed = extract(document["text"])
@@ -72,10 +81,33 @@ def _ensure_evidence(candidate_id: str, org_id: str) -> int:
                          row["strength"], row["confidence"]),
                     )
                     added += cur.rowcount
+            client = llm.provider()
+            if client.available:
+                model_rows, gate = llm.propose_claims(
+                    document["text"], list(SKILLS), parsed["skills"]
+                )
+                proposed += gate.proposed
+                rejected += gate.rejected
+                with db.cursor() as cur:
+                    for row in model_rows:
+                        cur.execute(
+                            """insert into evidence
+                                 (org_id, candidate_id, document_id, slug, quote,
+                                  start_offset, end_offset, section, strength, confidence,
+                                  extractor)
+                               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                               on conflict (document_id, slug, start_offset) do nothing""",
+                            (org_id, candidate_id, document["id"], row["slug"],
+                             row["quote"], row["start_offset"], row["end_offset"],
+                             row["section"], row["strength"], row["confidence"],
+                             f"model:{client.name}"),
+                        )
+                        model_added += cur.rowcount
         if document["chunks"] == 0:
             with db.cursor() as cur:
                 embed.store_chunks(cur, document["id"], candidate_id, document["text"])
-    return added
+    return {"deterministic": added, "model": model_added,
+            "proposed": proposed, "rejected": rejected}
 
 
 def node_plan(run: dict, state: dict) -> tuple[dict, str]:
@@ -111,13 +143,22 @@ def node_load_candidates(run: dict, state: dict) -> tuple[dict, str]:
 
 
 def node_extract(run: dict, state: dict) -> tuple[dict, str]:
-    added = 0
+    totals = {"deterministic": 0, "model": 0, "proposed": 0, "rejected": 0}
     done = 0
     for candidate_id in state["candidate_ids"]:
-        added += _ensure_evidence(candidate_id, state["org_id"])
+        counted = _ensure_evidence(candidate_id, state["org_id"])
+        for key in totals:
+            totals[key] += counted.get(key, 0)
         done += 1
         _set(run["id"], candidates_done=done)
-    return state, f"{added} new cited claims across {done} candidates"
+    state["extraction"] = totals
+    note = f"{totals['deterministic']} new cited claims across {done} candidates"
+    if totals["proposed"] or totals["model"]:
+        note += (
+            f"; the model proposed {totals['proposed']} more, {totals['model']} kept, "
+            f"{totals['rejected']} dropped for a quote that did not match the source"
+        )
+    return state, note
 
 
 def node_score(run: dict, state: dict) -> tuple[dict, str]:

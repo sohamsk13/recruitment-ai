@@ -3,8 +3,25 @@ import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
 
 import { agents } from "./agents.js";
+import {
+  SESSION_COOKIE,
+  clearedCookie,
+  cookieValue,
+  hashPassword,
+  sessionCookie,
+  signSession,
+  userForToken,
+  verifyPassword,
+  type SessionUser,
+} from "./auth.js";
 import { audit, DATABASE_URL, pool, row, rows } from "./db.js";
 import { registerExtended } from "./extended.js";
+
+declare module "fastify" {
+  interface FastifyRequest {
+    sessionUser: SessionUser | null;
+  }
+}
 
 const DEFAULT_ORG = process.env.ATTEST_ORG_SLUG ?? "northwind";
 const DEMO_ACTOR = process.env.ATTEST_RECRUITER_EMAIL ?? "asha.rao@northwind.example";
@@ -32,30 +49,59 @@ const JOB_COLUMNS = `j.id, j.title, j.company, j.location, j.work_mode, j.senior
 
 export async function buildApp(): Promise<FastifyInstance> {
   const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
-  await app.register(cors, { origin: true });
 
-  // There is no authentication, so the write path is closed by default wherever
-  // this runs as a service. Hosted means NODE_ENV=production, which the image
-  // sets: a hosted instance is read-only and cannot be unlocked from the
-  // environment. Local development can opt in or out with ATTEST_READ_ONLY.
-  // Writes are refused before any route sees them.
+  // The cockpit is served from another origin, so it sends a cookie: the API has
+  // to name its origins rather than reflect any caller. WEB_ORIGIN is a
+  // comma-separated list; localhost is always allowed so `npm run dev` works.
+  const allowedOrigins = (process.env.WEB_ORIGIN ?? "")
+    .split(",")
+    .map((value) => value.trim().replace(/\/$/, ""))
+    .filter(Boolean);
+  await app.register(cors, {
+    credentials: true,
+    origin: (origin, callback) => {
+      if (!origin) return callback(null, true);
+      if (allowedOrigins.length === 0) return callback(null, true);
+      if (allowedOrigins.includes(origin.replace(/\/$/, ""))) return callback(null, true);
+      if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return callback(null, true);
+      return callback(null, false);
+    },
+  });
+
+  app.decorateRequest("sessionUser", null);
+
+  // Reads are public: the demo link has to work for anyone. Writes need a
+  // session, except in the explicit demo mode where nothing may write at all.
   const hosted = process.env.NODE_ENV === "production";
-  const flag = (process.env.ATTEST_READ_ONLY ?? "").toLowerCase();
-  const readOnly = hosted || /^(1|true|yes)$/.test(flag);
-  if (hosted && /^(0|false|no)$/.test(flag)) {
-    app.log.warn(
-      "ATTEST_READ_ONLY=0 ignored: a hosted instance is always read-only, because it has no authentication",
-    );
+  const demoFlag = (process.env.ATTEST_READ_ONLY ?? "").toLowerCase();
+  const demoOnly = /^(1|true|yes)$/.test(demoFlag);
+  if (hosted && allowedOrigins.length === 0) {
+    app.log.warn("WEB_ORIGIN is not set: any origin may call this API with credentials");
   }
-  if (readOnly) {
-    app.addHook("onRequest", async (request, reply) => {
-      if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return;
+
+  app.addHook("onRequest", async (request) => {
+    request.sessionUser = await userForToken(
+      cookieValue(request.headers.cookie, SESSION_COOKIE),
+    ).catch(() => null);
+  });
+
+  app.addHook("onRequest", async (request, reply) => {
+    if (["GET", "HEAD", "OPTIONS"].includes(request.method)) return;
+    if (request.url.startsWith("/api/auth/")) return;
+    if (demoOnly) {
       return reply.status(403).send({
         error:
           "this instance is a read-only demo over synthetic candidates; writes are disabled",
+        mode: "demo",
       });
+    }
+    if (request.sessionUser) return;
+    if (!hosted) return; // local development writes without an account, as before
+    return reply.status(401).send({
+      error: "sign in to make changes on this instance",
+      mode: "auth_required",
     });
-  }
+  });
 
   app.setErrorHandler((error, _request, reply) => {
     if (error instanceof z.ZodError) {
@@ -63,6 +109,66 @@ export async function buildApp(): Promise<FastifyInstance> {
     }
     const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
     reply.status(status).send({ error: error.message });
+  });
+
+  // ------------------------------------------------------------------ auth
+  const credentials = z.object({
+    email: z.string().trim().min(3).max(200),
+    password: z.string().min(1).max(400),
+  });
+
+  const publicUser = (user: SessionUser) => ({
+    id: user.id,
+    email: user.email,
+    name: user.name,
+    role: user.role,
+  });
+
+  app.post("/api/auth/login", async (request, reply) => {
+    const body = credentials.parse(request.body ?? {});
+    const failures = await row<{ n: number }>(
+      `select count(*)::int as n from login_attempts
+       where lower(email) = lower($1) and ok = false
+         and created_at > now() - interval '15 minutes'`,
+      [body.email],
+    );
+    if ((failures?.n ?? 0) >= 8) {
+      return reply
+        .status(429)
+        .send({ error: "too many attempts for this address; wait a few minutes" });
+    }
+    const found = await row<SessionUser & { password_hash: string }>(
+      `select id, email, name, role, org_id, password_hash from users
+       where lower(email) = lower($1) and disabled_at is null`,
+      [body.email],
+    );
+    // Hash even when the address is unknown, so a wrong address and a wrong
+    // password take the same time to answer.
+    const ok = verifyPassword(body.password, found?.password_hash ?? hashPassword("no-such-user"));
+    await rows("insert into login_attempts (email, ip, ok) values ($1, $2, $3)", [
+      body.email,
+      request.ip,
+      Boolean(ok && found),
+    ]);
+    if (!found || !ok) {
+      return reply.status(401).send({ error: "email or password is wrong" });
+    }
+    await rows("update users set last_login_at = now() where id = $1", [found.id]);
+    reply.header("set-cookie", sessionCookie(signSession(found.id), hosted));
+    return { user: publicUser(found) };
+  });
+
+  app.post("/api/auth/logout", async (_request, reply) => {
+    reply.header("set-cookie", clearedCookie());
+    return { ok: true };
+  });
+
+  app.get("/api/auth/session", async (request) => {
+    return {
+      user: request.sessionUser ? publicUser(request.sessionUser) : null,
+      read_only: demoOnly,
+      requires_auth: !demoOnly,
+    };
   });
 
   app.get("/api/health", async () => {
@@ -73,7 +179,14 @@ export async function buildApp(): Promise<FastifyInstance> {
     } catch {
       intelligence = "down";
     }
-    return { api: "up", database, intelligence, version: "1.0.0", read_only: readOnly };
+    return {
+      api: "up",
+      database,
+      intelligence,
+      version: "1.0.0",
+      read_only: demoOnly,
+      auth_required: !demoOnly,
+    };
   });
 
   app.get("/api/me", async () => {

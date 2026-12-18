@@ -15,7 +15,8 @@ def test_health_reports_its_backends():
     body = client.get("/health").json()
     assert body["database"] == "up"
     assert "embeddings" in body
-    assert body["llm"] in ("deterministic", "openai", "anthropic")
+    assert body["llm"] in ("deterministic", "groq", "openai", "anthropic")
+    assert body["llm_detail"]["provider"] == body["llm"]
 
 
 def test_ingest_then_bundle_round_trip():

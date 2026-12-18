@@ -16,6 +16,7 @@ import httpx
 
 from . import config
 from .skills import SKILLS, category_of, skill_name
+from .textspan import confidence_for, section_at, split_sections, strength_for
 
 
 @dataclass
@@ -37,13 +38,18 @@ class NullProvider:
         return Completion(None, None, 0, self.name)
 
 
-class OpenAIProvider:
-    name = "openai"
+class OpenAICompatibleProvider:
+    """Groq, OpenAI and anything else that speaks /chat/completions."""
 
-    def __init__(self, api_key: str, model: str) -> None:
+    name = "openai"
+    base_url = "https://api.openai.com/v1"
+
+    def __init__(self, api_key: str, model: str, base_url: str | None = None) -> None:
         self.api_key = api_key
         self.model = model
         self.available = True
+        if base_url:
+            self.base_url = base_url.rstrip("/")
 
     def _post(self, system: str, user: str, json_mode: bool) -> Completion:
         payload: dict[str, Any] = {
@@ -54,9 +60,9 @@ class OpenAIProvider:
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
-        with httpx.Client(timeout=60) as client:
+        with httpx.Client(timeout=config.LLM_TIMEOUT) as client:
             response = client.post(
-                "https://api.openai.com/v1/chat/completions",
+                f"{self.base_url}/chat/completions",
                 headers={"Authorization": f"Bearer {self.api_key}"},
                 json=payload,
             )
@@ -76,6 +82,15 @@ class OpenAIProvider:
 
     def complete_text(self, system: str, user: str) -> Completion:
         return self._post(system, user, False)
+
+
+class OpenAIProvider(OpenAICompatibleProvider):
+    name = "openai"
+
+
+class GroqProvider(OpenAICompatibleProvider):
+    name = "groq"
+    base_url = config.GROQ_BASE_URL
 
 
 class AnthropicProvider:
@@ -120,12 +135,29 @@ class AnthropicProvider:
         return self._post(system, user)
 
 
+def _model_for(provider_name: str) -> str:
+    return config.LLM_MODEL or config.DEFAULT_MODELS.get(provider_name, "")
+
+
 def provider():
+    if config.LLM_PROVIDER == "groq" and config.GROQ_API_KEY:
+        return GroqProvider(config.GROQ_API_KEY, _model_for("groq"))
     if config.LLM_PROVIDER == "openai" and config.OPENAI_API_KEY:
-        return OpenAIProvider(config.OPENAI_API_KEY, config.LLM_MODEL)
+        return OpenAIProvider(config.OPENAI_API_KEY, _model_for("openai"))
     if config.LLM_PROVIDER == "anthropic" and config.ANTHROPIC_API_KEY:
-        return AnthropicProvider(config.ANTHROPIC_API_KEY, config.LLM_MODEL)
+        return AnthropicProvider(config.ANTHROPIC_API_KEY, _model_for("anthropic"))
     return NullProvider()
+
+
+def describe() -> dict[str, Any]:
+    """What the model layer is doing, for /health and the cockpit's badges."""
+    client = provider()
+    return {
+        "provider": client.name,
+        "model": getattr(client, "model", None),
+        "available": bool(client.available),
+        "fallback": "deterministic",
+    }
 
 
 @dataclass
@@ -152,14 +184,19 @@ def propose_competencies(document: str, existing: list[str]) -> tuple[list[dict]
     if not client.available:
         return [], report
     known = ", ".join(sorted(SKILLS))
-    completion = client.complete_json(
-        "You extract hiring requirements from job descriptions. Reply with JSON "
-        '{"competencies":[{"slug":"...","requirement":"must|nice","weight":1-5,'
-        '"quote":"<verbatim substring of the JD>"}]}. Use slugs from the known list '
-        "when one fits; invent a lower-case-hyphenated slug otherwise. The quote must "
-        "be copied character for character from the JD.",
-        f"Known skill slugs: {known}\n\nAlready detected: {', '.join(existing)}\n\nJD:\n{document}",
-    )
+    try:
+        completion = client.complete_json(
+            "You extract hiring requirements from job descriptions. Reply with JSON "
+            '{"competencies":[{"slug":"...","requirement":"must|nice","weight":1-5,'
+            '"quote":"<verbatim substring of the JD>"}]}. Use slugs from the known list '
+            "when one fits; invent a lower-case-hyphenated slug otherwise. The quote must "
+            "be copied character for character from the JD.",
+            f"Known skill slugs: {known}\n\nAlready detected: {', '.join(existing)}"
+            f"\n\nJD:\n{document}",
+        )
+    except Exception as error:  # noqa: BLE001 - a rate limit must not fail the request
+        report.reasons.append(f"provider unavailable: {type(error).__name__}")
+        return [], report
     report.tokens += completion.tokens
     if not completion.data:
         return [], report
@@ -198,9 +235,91 @@ def write_rationale(bundle: dict[str, Any]) -> Completion:
     client = provider()
     if not client.available:
         return Completion(None, None, 0, client.name)
-    return client.complete_text(
-        "You write two sentences for a recruiter summarising a candidate's "
-        "evidence against a job. Only use facts present in the JSON. Never invent "
-        "a skill, employer or number. If evidence is missing, say so plainly.",
-        json.dumps(bundle)[:6000],
-    )
+    try:
+        return client.complete_text(
+            "You write two sentences for a recruiter summarising a candidate's "
+            "evidence against a job. Only use facts present in the JSON. Never invent "
+            "a skill, employer or number. If evidence is missing, say so plainly.",
+            json.dumps(bundle)[:6000],
+        )
+    except Exception:  # noqa: BLE001 - the deterministic summary stands
+        return Completion(None, None, 0, client.name)
+
+
+def propose_claims(document: str, known_slugs: list[str],
+                   already: list[str]) -> tuple[list[dict], GateReport]:
+    """Ask the model which skills this resume evidences, with a quote for each.
+
+    Every proposal is checked against the document before it becomes a claim: the
+    quote has to appear verbatim, and the offsets are recomputed from the document
+    rather than trusted from the model. A hallucinated quote is dropped and counted,
+    exactly like a miss in the deterministic extractor."""
+    report = GateReport()
+    client = provider()
+    if not client.available:
+        return [], report
+    known = ", ".join(sorted(known_slugs))
+    try:
+        completion = client.complete_json(
+            "You read resumes and report which skills the candidate actually evidences. "
+            "Reply with JSON "
+            '{"claims":[{"slug":"...","quote":"<verbatim substring of the resume>",'
+            '"strength":"production|project|academic|mention"}]}. The quote must be copied '
+            "character for character from the resume and must contain the evidence itself, "
+            "not a section heading. Prefer the sentence that shows what they built and "
+            "where. Use slugs from the known list when one fits. Do not infer: if the "
+            "resume does not say it, do not return it.",
+            f"Known skill slugs: {known}\n\nAlready found by the deterministic extractor: "
+            f"{', '.join(already) or 'nothing'}\n\nResume:\n{document[:14000]}",
+        )
+    except Exception as error:  # noqa: BLE001
+        report.reasons.append(f"provider unavailable: {type(error).__name__}")
+        return [], report
+    report.tokens += completion.tokens
+    if not completion.data:
+        return [], report
+
+    sections = split_sections(document)
+    order = {"production": 3, "project": 2, "academic": 1, "mention": 0}
+    accepted: list[dict] = []
+    seen: set[tuple[str, int]] = set()
+    for item in completion.data.get("claims", []) or []:
+        report.proposed += 1
+        slug = str(item.get("slug", "")).strip().lower().replace(" ", "-")
+        quote = str(item.get("quote", ""))
+        if not slug:
+            report.rejected += 1
+            report.reasons.append("missing slug")
+            continue
+        if slug not in SKILLS:
+            report.rejected += 1
+            report.reasons.append(f"unknown slug: {slug}")
+            continue
+        span = _span_of(document, quote)
+        if span is None:
+            report.rejected += 1
+            report.reasons.append(f"uncited: {slug}")
+            continue
+        if (slug, span[0]) in seen:
+            report.rejected += 1
+            report.reasons.append(f"duplicate: {slug}")
+            continue
+        seen.add((slug, span[0]))
+        section = section_at(sections, span[0])
+        strength = strength_for(section, quote)
+        claimed = str(item.get("strength", "")).strip().lower()
+        if claimed in order:
+            # The section and the wording decide strength. The model may talk its own
+            # proposal down, never up.
+            strength = min((strength, claimed), key=lambda value: order[value])
+        accepted.append({
+            "slug": slug,
+            "quote": quote,
+            "start_offset": span[0],
+            "end_offset": span[1],
+            "section": section,
+            "strength": strength,
+            "confidence": confidence_for(strength, quote),
+        })
+        report.accepted += 1
+    return accepted, report

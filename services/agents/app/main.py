@@ -87,6 +87,7 @@ def health() -> dict[str, Any]:
         "database": database,
         "embeddings": embed.backend(),
         "llm": llm.provider().name,
+        "llm_detail": llm.describe(),
         "read_only": read_only(),
     }
 
