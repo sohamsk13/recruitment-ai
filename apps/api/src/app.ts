@@ -16,6 +16,7 @@ import {
 } from "./auth.js";
 import { audit, DATABASE_URL, pool, row, rows } from "./db.js";
 import { registerExtended } from "./extended.js";
+import { actorFor, recordUploader } from "./ownership.js";
 
 declare module "fastify" {
   interface FastifyRequest {
@@ -446,7 +447,9 @@ export async function buildApp(): Promise<FastifyInstance> {
       .parse(request.body);
     const organisation = await org();
     const result = await agents.ingest({ ...input, org_slug: DEFAULT_ORG });
-    await audit(organisation.id, `recruiter:${DEMO_ACTOR}`, "candidate.ingest", "candidate",
+    // The account that uploaded it is the account that can take it back out.
+    await recordUploader(String(result.candidate_id), request.sessionUser, Boolean(result.duplicate));
+    await audit(organisation.id, actorFor(request.sessionUser, DEMO_ACTOR), "candidate.ingest", "candidate",
       String(result.candidate_id), { evidence: result.evidence_count });
     reply.status(201);
     return result;

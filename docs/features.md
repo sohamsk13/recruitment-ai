@@ -130,7 +130,8 @@ API key.
 | Candidate comparison across up to four candidates, evidence on every cell | Built |
 | Recruiter copilot with tool calling (rank, skill, counts, flags, compare, retrieval fallback) and citations | Built |
 | Analytics: stage funnel and conversion, score distribution, rejection reasons, flags, skill availability | Built |
-| Bulk resume upload with duplicate detection, consent/deletion (erase candidate data) | Built |
+| Bulk resume upload with duplicate detection, consent/deletion (erase candidate data, scoped to the uploading account) | Built |
+| Public-read boundary stated in the product: sign-in, upload panel, candidates empty state | Built |
 | Interview scheduling, feedback form and interview memory (what was already probed) | Built |
 | AI interviewer and coding assessment | Excluded by the brief |
 | Offers, calendar-synced scheduling, email to candidates, Neo4j graph, Kafka, S3, real auth | Deferred, see README |

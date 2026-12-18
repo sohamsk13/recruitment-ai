@@ -26,10 +26,13 @@ RECRUITER = dict(name="Asha Rao", email="asha.rao@northwind.example", role="recr
 
 
 def reset() -> None:
+    # Organizations stay: `users` hangs off them, and a truncate that cascades
+    # through the org row would take every account with it. That is how a seed
+    # reset left a deployed instance with no account able to sign in.
     with db.cursor() as cur:
         cur.execute("truncate audit_log, triage_decisions, candidate_scores, agent_runs,"
                     " evidence, document_chunks, documents, candidates, competencies, jobs,"
-                    " recruiters, organizations restart identity cascade")
+                    " recruiters restart identity cascade")
 
 
 def ensure_org() -> tuple[str, str]:

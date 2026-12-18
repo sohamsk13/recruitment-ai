@@ -45,6 +45,11 @@ export default function Login() {
           requisition, ingesting a CV or moving a candidate, needs an account.
         </p>
 
+        <p className="mt-3 rounded-control border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-2xs text-amber-400">
+          A public demo on made-up candidates. Anyone with the link can read
+          everything here, so do not upload a real CV.
+        </p>
+
         <form
           className="mt-5 flex flex-col gap-3"
           onSubmit={(event) => {

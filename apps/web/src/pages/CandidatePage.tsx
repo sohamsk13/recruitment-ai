@@ -42,7 +42,7 @@ export default function CandidatePage() {
   const job = jobs?.find((row) => row.id === jobId);
   const { data: similar } = useQuery({ queryKey: ["similar", id], queryFn: () => extended.similar(id) });
   const { data: ranked } = useQuery({ queryKey: ["ranked", jobId], queryFn: () => api.ranked(jobId) });
-  const { canWrite } = useSession();
+  const { canWrite, session } = useSession();
 
   const decide = useMutation({
     mutationFn: (decision: "shortlist" | "hold" | "reject") =>
@@ -52,6 +52,10 @@ export default function CandidatePage() {
       queryClient.invalidateQueries({ queryKey: ["ranked", jobId] });
     },
   });
+  // Erasing is offered to the account that uploaded this document and to an
+  // admin, because the erase endpoint refuses everyone else. A second tap is
+  // required: this removes the document, its claims and its scores for good.
+  const [confirmErase, setConfirmErase] = useState(false);
   const erase = useMutation({
     mutationFn: () => extended.deleteCandidate(id),
     onSuccess: () => {
@@ -74,6 +78,13 @@ export default function CandidatePage() {
 
   if (!bundle) return <div className="p-8 text-xs text-mist-500">Loading candidate…</div>;
   const { candidate, score, competencies, documents, flags, stage, notes, interviews, decisions } = bundle;
+  const viewer = session?.user ?? null;
+  const canErase =
+    viewer !== null &&
+    !session?.read_only &&
+    (viewer.role === "admin" ||
+      (candidate.uploaded_by_user_id !== null && candidate.uploaded_by_user_id === viewer.id) ||
+      (candidate.uploaded_by_email ?? "").toLowerCase() === viewer.email.toLowerCase());
   const initials = candidate.full_name
     .split(" ")
     .map((part: string) => part[0])
@@ -110,12 +121,30 @@ export default function CandidatePage() {
             <Link className="btn" to={`/jobs/${jobId}/compare?ids=${id}`}>
               <Share2 size={12} /> Compare
             </Link>
-            <button className="btn" onClick={() => erase.mutate()}>
-              <Trash2 size={12} /> Erase
-            </button>
+            {canErase ? (
+              <button
+                className={clsx("btn", confirmErase && "border-rose-400/50 text-rose-400")}
+                onClick={() => {
+                  if (!confirmErase) {
+                    setConfirmErase(true);
+                    return;
+                  }
+                  erase.mutate();
+                }}
+                disabled={erase.isPending}
+              >
+                <Trash2 size={12} /> {confirmErase ? "Confirm erase" : "Erase"}
+              </button>
+            ) : null}
           </>
         }
       />
+
+      {erase.error ? (
+        <div className="mx-4 mt-3 rounded-control border border-rose-400/40 bg-rose-400/10 px-3 py-2 text-2xs text-rose-400 sm:mx-6">
+          {(erase.error as Error).message}
+        </div>
+      ) : null}
 
       <div className="grid grid-cols-1 items-start gap-4 px-4 py-4 lg:grid-cols-[288px_1fr] xl:grid-cols-[288px_1fr_312px] sm:px-6">
         <div className="flex flex-col gap-3">

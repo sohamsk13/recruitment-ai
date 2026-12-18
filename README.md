@@ -230,6 +230,21 @@ way around the API's sign-in.
 `ATTEST_READ_ONLY=1` still exists for a pure demo instance: it closes every write
 on both services whoever asks. Both `/api/health` and `/health` report
 `read_only` and `auth_required`, which is the quickest way to check a deployment.
+
+### What an upload exposes
+
+Reading is open, so a document uploaded to a shared instance is readable by
+anyone holding the link the moment it lands. That boundary is stated in the
+product rather than only here: on the sign-in screen, on the resume upload
+panel, and in the candidates empty state.
+
+An account can always take back what it uploaded. Ingest records the uploading
+account on the candidate, and `DELETE /api/candidates/:id` removes the
+candidate with its documents, chunks, claims, scores and flags. That endpoint
+answers 403 to any ordinary account that did not upload the candidate, and an
+admin may erase anything. The seeded pool has no uploader, so it stays with the
+operator rather than with whoever signs in first.
+
 Point any instance at synthetic candidates only: the demo pool is fabricated, and
 the app has no data-retention features you would want around a real resume.
 

@@ -168,6 +168,15 @@ export default function Candidates() {
               ))}
             </tbody>
           </table>
+          {rows.length === 0 ? (
+            <div className="px-4 py-8 text-center">
+              <p className="text-xs text-mist-400">No candidates in view.</p>
+              <p className="mx-auto mt-1.5 max-w-md text-2xs text-mist-600">
+                This is a public demo on made-up candidates, so real CVs do not
+                belong here: anyone with the link can read what is uploaded.
+              </p>
+            </div>
+          ) : null}
         </div>
       </div>
     </>

@@ -163,6 +163,10 @@ export type Bundle = {
     headline: string | null;
     years_experience: string | null;
     current_company: string | null;
+    /** The account that ingested this document, when one did. Reads are open on
+     * a shared instance, so the uploader is also who can erase it again. */
+    uploaded_by_user_id: string | null;
+    uploaded_by_email: string | null;
   };
   documents: { id: string; filename: string | null; text: string }[];
   competencies: (Competency & { evidence: Evidence[] })[];

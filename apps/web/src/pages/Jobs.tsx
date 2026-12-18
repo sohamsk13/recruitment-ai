@@ -99,6 +99,10 @@ export default function Jobs() {
             Paste up to 40 resumes separated by a line containing only <span className="font-mono">---</span>.
             Each one is parsed and cited; duplicates are detected by content hash.
           </div>
+          <p className="mt-2 rounded-control border border-amber-400/30 bg-amber-400/10 px-3 py-2 text-2xs text-amber-400">
+            Made-up resumes only. Anyone with the link can read what is uploaded
+            here, so a real CV would be public.
+          </p>
           <textarea
             value={bulkText}
             onChange={(event) => setBulkText(event.target.value)}

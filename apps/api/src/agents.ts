@@ -19,7 +19,11 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<T> {
   const body = (await response.json().catch(() => ({}))) as Record<string, unknown>;
   if (!response.ok) {
     const detail = typeof body.detail === "string" ? body.detail : `agent service ${response.status}`;
-    throw new Error(detail);
+    const error = new Error(detail) as Error & { statusCode?: number };
+    // A missing candidate or requisition is the caller's answer, not a server
+    // fault: pass the service's 404 through so a stale link does not read as 500.
+    if (response.status === 404 || response.status === 422) error.statusCode = response.status;
+    throw error;
   }
   return body as T;
 }

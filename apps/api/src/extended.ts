@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { agents } from "./agents.js";
 import { audit, row, rows } from "./db.js";
+import { actorFor, mayErase, recordUploader, type UploadedCandidate } from "./ownership.js";
 
 const STAGES = ["applied", "screening", "shortlisted", "interview", "offer", "hired", "archived"] as const;
 const DEFAULT_ORG = process.env.ATTEST_ORG_SLUG ?? "northwind";
@@ -353,6 +354,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
     for (const item of input.items) {
       try {
         const result = await agents.ingest({ ...item, org_slug: DEFAULT_ORG });
+        await recordUploader(String(result.candidate_id), request.sessionUser, Boolean(result.duplicate));
         results.push({
           filename: item.filename ?? "pasted",
           ok: true,
@@ -365,21 +367,36 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
         results.push({ filename: item.filename ?? "pasted", ok: false, error: String(error) });
       }
     }
-    await audit(organisation.id, `recruiter:${DEMO_ACTOR}`, "candidate.bulk_ingest", "candidate",
-      null, { count: input.items.length });
+    await audit(organisation.id, actorFor(request.sessionUser, DEMO_ACTOR), "candidate.bulk_ingest",
+      "candidate", null, { count: input.items.length });
     return { results, ingested: results.filter((item) => item.ok).length };
   });
 
+  // Erasing a candidate takes its documents, chunks, claims, scores and flags with
+  // it. Anyone with the link can read those, so the account that uploaded a
+  // document can always remove it again; an admin can remove anything.
   app.delete("/api/candidates/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
     const organisation = await org();
-    const found = await row<{ id: string; full_name: string }>(
-      "select id, full_name from candidates where id = $1",
+    const found = await row<{ id: string; full_name: string } & UploadedCandidate>(
+      `select id, full_name, uploaded_by_user_id, uploaded_by_email
+         from candidates where id = $1`,
       [id],
     );
     if (!found) throw Object.assign(new Error("candidate not found"), { statusCode: 404 });
+    // On a hosted instance the hook above has already refused anyone signed out;
+    // a local run without accounts keeps the unauthenticated erase it always had.
+    const user = request.sessionUser;
+    if (user && !mayErase(found, user)) {
+      throw Object.assign(
+        new Error(
+          "this candidate was uploaded by another account; only its uploader or an admin can erase it",
+        ),
+        { statusCode: 403 },
+      );
+    }
     await rows("delete from candidates where id = $1", [id]);
-    await audit(organisation.id, `recruiter:${DEMO_ACTOR}`, "candidate.erase", "candidate", id,
+    await audit(organisation.id, actorFor(user, DEMO_ACTOR), "candidate.erase", "candidate", id,
       { full_name: found.full_name, basis: "candidate deletion request" });
     reply.status(204);
     return null;
