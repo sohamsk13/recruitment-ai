@@ -61,15 +61,17 @@ export async function buildApp(): Promise<FastifyInstance> {
     .split(",")
     .map((value) => value.trim().replace(/\/$/, ""))
     .filter(Boolean);
+  // One allowlist, used by the CORS plugin and by the event stream, which writes
+  // its own headers and so never sees the plugin's.
+  const originAllowed = (origin: string | undefined): boolean => {
+    if (!origin) return true;
+    if (allowedOrigins.length === 0) return true;
+    if (allowedOrigins.includes(origin.replace(/\/$/, ""))) return true;
+    return /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
+  };
   await app.register(cors, {
     credentials: true,
-    origin: (origin, callback) => {
-      if (!origin) return callback(null, true);
-      if (allowedOrigins.length === 0) return callback(null, true);
-      if (allowedOrigins.includes(origin.replace(/\/$/, ""))) return callback(null, true);
-      if (/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin)) return callback(null, true);
-      return callback(null, false);
-    },
+    origin: (origin, callback) => callback(null, originAllowed(origin)),
   });
 
   app.decorateRequest("sessionUser", null);
@@ -193,6 +195,9 @@ export async function buildApp(): Promise<FastifyInstance> {
       database,
       intelligence,
       version: "1.0.0",
+      // Render exports the deployed commit; without it a deploy can only be
+      // inferred from a restart, which is not the same thing.
+      commit: process.env.RENDER_GIT_COMMIT ?? process.env.GIT_COMMIT ?? "unknown",
       read_only: demoOnly,
       auth_required: !demoOnly,
     };
@@ -388,7 +393,20 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.get("/api/runs/:id/stream", async (request, reply) => {
     const { id } = request.params as { id: string };
+    // This route writes raw headers, so the CORS plugin never touches it. Without
+    // these the browser blocked the stream outright and a running screening
+    // showed no progress until the page was reloaded.
+    const origin = request.headers.origin;
+    const cors: Record<string, string> =
+      origin && originAllowed(origin)
+        ? {
+            "access-control-allow-origin": origin,
+            "access-control-allow-credentials": "true",
+            vary: "origin",
+          }
+        : {};
     reply.raw.writeHead(200, {
+      ...cors,
       "content-type": "text/event-stream",
       "cache-control": "no-cache, no-transform",
       connection: "keep-alive",
