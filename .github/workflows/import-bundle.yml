@@ -1,0 +1,64 @@
+name: import-bundle
+
+# The one way a slice lands on main.
+#
+# A bundle cannot be applied from a local checkout here, and the repository
+# token is not allowed to write workflow files, so a bundle is pushed to a
+# throwaway branch called `import` and this workflow does the rest: it moves
+# main to the bundle's main, then deletes the branch. main never carries a
+# bundle, and no per-push workflow is created.
+#
+# To use it: create `import` from main, upload the bundle to it, and let this
+# run. Creating the branch is itself a push, so a run with no bundle in it does
+# nothing and keeps the branch; the run that carries the bundle does the import
+# and then deletes the branch.
+
+on:
+  push:
+    branches: [import]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: import-bundle
+  cancel-in-progress: false
+
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: import
+          fetch-depth: 1
+
+      - name: Move main to the bundle
+        id: move
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          BUNDLE=$(ls -1 "$GITHUB_WORKSPACE"/*.bundle 2>/dev/null | head -1 || true)
+          if [ -z "$BUNDLE" ]; then
+            echo "no bundle in this push, nothing to import"
+            echo "imported=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "imported=true" >> "$GITHUB_OUTPUT"
+          echo "pushing $BUNDLE"
+          git init -q /tmp/imp
+          cd /tmp/imp
+          git fetch -q "$BUNDLE" 'refs/heads/main:refs/remotes/imported/main'
+          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" refs/remotes/imported/main:refs/heads/main
+
+      - name: Delete the import branch
+        if: steps.move.outputs.imported == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          curl -sS -X DELETE \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/git/refs/heads/import"
