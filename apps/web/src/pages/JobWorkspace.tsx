@@ -23,12 +23,15 @@ function WorkflowCanvas({ run }: { run: Run | null }) {
   const byNode = new Map((run?.steps ?? []).map((step) => [step.node, step]));
   return (
     <section className="panel overflow-hidden">
-      <div className="flex items-center justify-between border-b border-ink-700 px-4 py-2.5">
-        <div className="flex items-center gap-2">
+      {/* On a phone this header was one row: the title wrapped to two lines, the
+          pill sat on top of the subtitle, and the subtitle itself broke mid-word.
+          It wraps properly below sm now, subtitle on its own line. */}
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-ink-700 px-4 py-2.5">
+        <div className="flex min-w-0 items-center gap-2">
           <h2 className="text-[15px] font-medium text-mist-100">Screening workflow</h2>
           <Pill>{run ? run.status : "not run"}</Pill>
         </div>
-        <span className="text-2xs text-mist-600">
+        <span className="w-full text-2xs text-mist-600 sm:w-auto sm:flex-1 sm:text-right">
           {run?.engine === "deterministic" ? "deterministic engine" : run?.engine} · checkpoints after every node
         </span>
       </div>

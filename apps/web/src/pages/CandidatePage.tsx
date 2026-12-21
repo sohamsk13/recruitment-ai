@@ -336,7 +336,16 @@ export default function CandidatePage() {
                             competency.evidence.slice(0, 3).map((row) => (
                               <button
                                 key={row.id}
-                                onClick={() => setActive(row.id)}
+                                onClick={() => {
+                                  setActive(row.id);
+                                  // The source sits below the whole competency
+                                  // table, which on a phone is several screens
+                                  // down: without this the tap highlighted text
+                                  // the reader could not see.
+                                  document
+                                    .getElementById("source-document")
+                                    ?.scrollIntoView({ block: "start", behavior: "smooth" });
+                                }}
                                 className="chip border border-ink-700 bg-ink-850 text-mist-400 hover:border-iris-500"
                                 title={row.quote}
                               >
@@ -359,7 +368,7 @@ export default function CandidatePage() {
             </table>
           </section>
 
-          <section className="panel p-3.5">
+          <section id="source-document" className="panel scroll-mt-16 p-3.5">
             <div className="flex items-center justify-between">
               <h2 className="text-[15px] font-medium text-mist-100">Resume</h2>
               <span className="text-2xs text-mist-600">click a strength chip to locate it</span>
