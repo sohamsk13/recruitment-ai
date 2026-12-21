@@ -51,6 +51,20 @@ jobs:
         run: python -m seed.seed --reset
       - name: Verify the seed is intact
         run: python -m seed.seed --check
+
+      # Every deploy runs the migrations again, and a new deployment runs them on
+      # an empty database. Both are checked here: the loop has already run once
+      # above, so a second clean pass proves they are re-runnable, and the seed
+      # check afterwards proves they still leave the demo organisation right.
+      - name: Migrations are re-runnable
+        run: |
+          set -euo pipefail
+          for file in db/migrations/*.sql; do
+            echo "re-applying $file"
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -f "$file"
+          done
+          python -m seed.seed --check
+          psql "$DATABASE_URL" -tAc "select slug, is_demo, retention_days from organizations where slug = 'northwind'" | grep -q 'northwind|t|1'
       - name: Tests with coverage
         run: |
           pytest services/agents/tests -q \

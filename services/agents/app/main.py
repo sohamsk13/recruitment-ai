@@ -50,6 +50,10 @@ def service_token() -> str:
 
 @app.middleware("http")
 async def write_guard(request: Request, call_next):
+    # Carry the API's request id back, so one report can be followed across both
+    # processes: the caller's log line, the agents log line, and the response.
+    request_id = request.headers.get("x-request-id", "")
+    request.state.request_id = request_id
     write = request.method not in ("GET", "HEAD", "OPTIONS")
     if write and read_only():
         return JSONResponse(
@@ -71,7 +75,10 @@ async def write_guard(request: Request, call_next):
                 "mode": "service_token",
             },
         )
-    return await call_next(request)
+    response = await call_next(request)
+    if request_id:
+        response.headers["x-request-id"] = request_id
+    return response
 
 
 class IngestRequest(BaseModel):

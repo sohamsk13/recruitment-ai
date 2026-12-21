@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 
 import cors from "@fastify/cors";
 import Fastify, { type FastifyInstance } from "fastify";
@@ -21,6 +21,7 @@ import { registerExtended } from "./extended.js";
 import { actorFor, recordUploader } from "./ownership.js";
 import { deliverReset, resetDeliveryConfigured } from "./mail.js";
 import { missingOrg, type OrgContext } from "./request-org.js";
+import { take as takeRateLimit } from "./rate-limit.js";
 import { requireRole } from "./roles.js";
 import { assertPlainText, retentionHours } from "./uploads.js";
 
@@ -94,7 +95,16 @@ const JOB_COLUMNS = `j.id, j.title, j.company, j.location, j.work_mode, j.senior
 export async function buildApp(): Promise<FastifyInstance> {
   // Fails before the first request rather than at the first sign-in.
   assertAuthConfigured();
-  const app = Fastify({ logger: { level: process.env.LOG_LEVEL ?? "warn" } });
+  const app = Fastify({
+    logger: { level: process.env.LOG_LEVEL ?? "warn" },
+    // One id per request, carried in the log line, echoed to the caller and
+    // forwarded to the agents service, so a request can be followed across both
+    // processes and back out to whoever reported the problem.
+    genReqId: (request) => {
+      const incoming = request.headers["x-request-id"];
+      return typeof incoming === "string" && incoming.length <= 100 ? incoming : randomUUID();
+    },
+  });
 
   // The cockpit is served from another origin, so it sends a cookie: the API has
   // to name its origins rather than reflect any caller. WEB_ORIGIN is a
@@ -138,6 +148,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   // always gets its own organisation; an anonymous visitor gets the public demo,
   // and only for a read, because reading the demo is all the link is for.
   app.addHook("preHandler", async (request, reply) => {
+    reply.header("x-request-id", request.id);
     if (request.sessionUser) {
       request.org = await orgForRequest(request.sessionUser);
       // Which tenant answered is worth being able to see from outside: it is
@@ -150,6 +161,22 @@ export async function buildApp(): Promise<FastifyInstance> {
     // a laptop run does, which is how the local stack and the tests work.
     const isRead = ["GET", "HEAD", "OPTIONS"].includes(request.method);
     request.org = isRead || !hosted ? await orgForRequest(null) : null;
+  });
+
+  // Logs carry the request id and the tenant; writes are counted per tenant.
+  app.addHook("preHandler", async (request, reply) => {
+    const isWrite = !["GET", "HEAD", "OPTIONS"].includes(request.method);
+    if (!isWrite) return;
+    if (request.url.startsWith("/api/auth/")) return;
+    const key = request.org ? `org:${request.org.id}` : `ip:${request.ip}`;
+    const result = takeRateLimit(key);
+    if (!result.allowed) {
+      reply.header("retry-after", String(result.retryAfterSeconds));
+      return reply.status(429).send({
+        error: "too many writes for this workspace; try again shortly",
+        retry_after_seconds: result.retryAfterSeconds,
+      });
+    }
   });
 
   app.addHook("onRequest", async (request, reply) => {
@@ -170,12 +197,36 @@ export async function buildApp(): Promise<FastifyInstance> {
     });
   });
 
-  app.setErrorHandler((error, _request, reply) => {
+  app.setErrorHandler((error, request, reply) => {
     if (error instanceof z.ZodError) {
       return reply.status(400).send({ error: "invalid request", issues: error.issues });
     }
     const status = error.statusCode && error.statusCode >= 400 ? error.statusCode : 500;
-    reply.status(status).send({ error: error.message });
+    if (status >= 500) {
+      // One structured line per failure, carrying the id the caller was given, so
+      // a report can be traced to this exact request. Forwarded to an error sink
+      // when one is configured; the log line is always there.
+      const entry = {
+        level: "error",
+        request_id: request.id,
+        method: request.method,
+        route: request.url,
+        org: request.org?.slug ?? null,
+        user: request.sessionUser?.email ?? null,
+        message: error.message,
+        stack: error.stack?.split("\n").slice(0, 6).join("\n") ?? null,
+      };
+      request.log.error(entry, "request failed");
+      const sink = process.env.ERROR_WEBHOOK_URL;
+      if (sink) {
+        void fetch(sink, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(entry),
+        }).catch(() => undefined);
+      }
+    }
+    reply.status(status).send({ error: error.message, request_id: request.id });
   });
 
   // ------------------------------------------------------------------ auth
@@ -360,6 +411,9 @@ export async function buildApp(): Promise<FastifyInstance> {
     };
   });
 
+  // Liveness: is this process answering? It says nothing about dependencies, so
+  // a platform restart check cannot take a healthy process out of service
+  // because the database is briefly unreachable.
   app.get("/api/health", async () => {
     const database = await row<{ ok: number }>("select 1 as ok").then(() => "up").catch(() => "down");
     let intelligence = "down";
@@ -379,6 +433,22 @@ export async function buildApp(): Promise<FastifyInstance> {
       read_only: demoOnly,
       auth_required: !demoOnly,
     };
+  });
+
+  // Readiness: can this instance actually serve a request? 503 when a dependency
+  // it needs is down, so a load balancer stops sending traffic here without the
+  // process being restarted.
+  app.get("/api/ready", async (_request, reply) => {
+    const database = await row<{ ok: number }>("select 1 as ok").then(() => "up").catch(() => "down");
+    let intelligence = "down";
+    try {
+      intelligence = ((await agents.health()) as { status?: string }).status ?? "down";
+    } catch {
+      intelligence = "down";
+    }
+    const ready = database === "up" && intelligence === "ok";
+    reply.status(ready ? 200 : 503);
+    return { ready, database, intelligence, commit: process.env.RENDER_GIT_COMMIT ?? "unknown" };
   });
 
   app.get("/api/me", async (request) => {
@@ -537,6 +607,12 @@ export async function buildApp(): Promise<FastifyInstance> {
     if (!z.string().uuid().safeParse(id).success) {
       throw Object.assign(new Error("invalid requisition id"), { statusCode: 400 });
     }
+    const organisation = org(request);
+    const owned = await row("select id from jobs where id = $1 and org_id = $2", [
+      id,
+      organisation.id,
+    ]);
+    if (!owned) throw Object.assign(new Error("job not found"), { statusCode: 404 });
     return rows(
       `select candidate_id, full_name, headline, location, years_experience, current_company,
               score, rank, blocked, must_coverage, evidence_count, summary, coverage, gaps,
@@ -550,7 +626,8 @@ export async function buildApp(): Promise<FastifyInstance> {
     const { id } = request.params as { id: string };
     const input = z.object({ candidate_ids: z.array(z.string().uuid()).optional() }).parse(request.body ?? {});
     const organisation = await org(request);
-    const run = await agents.screen(id, input.candidate_ids, organisation.id);
+    const run = await agents.screen(id, input.candidate_ids, organisation.id,
+      { requestId: request.id, orgSlug: organisation.slug });
     await audit(organisation.id, "agent:screening", "run.create", "job", id,
       { run_id: run.run_id });
     return run;
@@ -647,7 +724,8 @@ export async function buildApp(): Promise<FastifyInstance> {
     const { id } = request.params as { id: string };
     const { job_id: jobId } = request.query as { job_id?: string };
     const organisation = org(request);
-    return agents.candidate(id, jobId, organisation.id);
+    return agents.candidate(id, jobId, organisation.id,
+      { requestId: request.id, orgSlug: organisation.slug });
   });
 
   app.post("/api/candidates", async (request, reply) => {
@@ -664,7 +742,8 @@ export async function buildApp(): Promise<FastifyInstance> {
     // refused here rather than stored as mojibake.
     assertPlainText(input);
     const organisation = await org(request);
-    const result = await agents.ingest({ ...input, org_slug: organisation.slug });
+    const result = await agents.ingest({ ...input, org_slug: organisation.slug },
+      { requestId: request.id, orgSlug: organisation.slug });
     // The account that uploaded it is the account that can take it back out.
     await recordUploader(String(result.candidate_id), request.sessionUser, Boolean(result.duplicate));
     await audit(organisation.id, actorFor(request.sessionUser, DEMO_ACTOR), "candidate.ingest", "candidate",
@@ -677,7 +756,8 @@ export async function buildApp(): Promise<FastifyInstance> {
     const { q, k } = request.query as { q?: string; k?: string };
     if (!q || !q.trim()) throw Object.assign(new Error("query is required"), { statusCode: 422 });
     const organisation = org(request);
-    return agents.search(q, Number(k ?? 8), organisation.id);
+    return agents.search(q, Number(k ?? 8), organisation.id,
+      { requestId: request.id, orgSlug: organisation.slug });
   });
 
   // ---------------------------------------------------------------- decisions

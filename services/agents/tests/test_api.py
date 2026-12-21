@@ -259,3 +259,9 @@ def test_provider_retries_a_connection_that_never_opened(monkeypatch):
     provider = llm_module.OpenAICompatibleProvider("key", "model")
     assert provider.complete_json("system", "user").data == {"ok": 1}
     assert calls["n"] == 2
+
+
+def test_request_id_is_carried_back():
+    """The API's id comes back on the response, so both processes can be joined."""
+    response = client.get("/health", headers={"x-request-id": "trace-abc-999"})
+    assert response.headers.get("x-request-id") == "trace-abc-999"

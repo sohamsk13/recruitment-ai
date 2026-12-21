@@ -356,7 +356,8 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
     for (const item of input.items) {
       try {
         assertPlainText(item);
-        const result = await agents.ingest({ ...item, org_slug: organisation.slug });
+        const result = await agents.ingest({ ...item, org_slug: organisation.slug },
+          { requestId: request.id, orgSlug: organisation.slug });
         await recordUploader(String(result.candidate_id), request.sessionUser, Boolean(result.duplicate));
         results.push({
           filename: item.filename ?? "pasted",
@@ -411,7 +412,8 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
 
   app.get("/api/candidates/:id/similar", async (request) => {
     const { id } = request.params as { id: string };
-    return agents.similar(id, org(request).id);
+    return agents.similar(id, org(request).id,
+      { requestId: request.id, orgSlug: org(request).slug });
   });
 
   // ---------------------------------------------------------------- export
@@ -453,7 +455,8 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
     const { q, job_id: jobId } = request.query as { q?: string; job_id?: string };
     if (!q || !q.trim()) throw Object.assign(new Error("question is required"), { statusCode: 422 });
     if (!jobId) throw Object.assign(new Error("job_id is required"), { statusCode: 422 });
-    return agents.copilot(q, jobId, org(request).id);
+    return agents.copilot(q, jobId, org(request).id,
+      { requestId: request.id, orgSlug: org(request).slug });
   });
 
   app.post("/api/jobs/:id/verify", async (request) => {
