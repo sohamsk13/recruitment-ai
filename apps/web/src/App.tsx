@@ -18,26 +18,26 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useState } from "react";
 import { Link, NavLink, Outlet, Route, Routes, useNavigate } from "react-router-dom";
 
 import { api } from "./lib/api";
-import Analytics from "./pages/Analytics";
-import Audit from "./pages/Audit";
-import CandidatePage from "./pages/CandidatePage";
-import Candidates from "./pages/Candidates";
-import Compare from "./pages/Compare";
-import Copilot from "./pages/Copilot";
-import Dashboard from "./pages/Dashboard";
-import Graph from "./pages/Graph";
-import Interviews from "./pages/Interviews";
-import JobWorkspace from "./pages/JobWorkspace";
-import Jobs from "./pages/Jobs";
-import Login from "./pages/Login";
-import Pipeline from "./pages/Pipeline";
-import SearchPage from "./pages/SearchPage";
-import Settings from "./pages/Settings";
-import Triage from "./pages/Triage";
+import { lazy, Suspense, useState } from "react";
+const Analytics = lazy(() => import("./pages/Analytics"));
+const Audit = lazy(() => import("./pages/Audit"));
+const CandidatePage = lazy(() => import("./pages/CandidatePage"));
+const Candidates = lazy(() => import("./pages/Candidates"));
+const Compare = lazy(() => import("./pages/Compare"));
+const Copilot = lazy(() => import("./pages/Copilot"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Graph = lazy(() => import("./pages/Graph"));
+const Interviews = lazy(() => import("./pages/Interviews"));
+const JobWorkspace = lazy(() => import("./pages/JobWorkspace"));
+const Jobs = lazy(() => import("./pages/Jobs"));
+const Login = lazy(() => import("./pages/Login"));
+const Pipeline = lazy(() => import("./pages/Pipeline"));
+const SearchPage = lazy(() => import("./pages/SearchPage"));
+const Settings = lazy(() => import("./pages/Settings"));
+const Triage = lazy(() => import("./pages/Triage"));
 import { useSession } from "./lib/session";
 
 const GROUPS = [
@@ -292,6 +292,13 @@ export default function App() {
         <Drawer open={menuOpen} onClose={() => setMenuOpen(false)} />
         <SignInBanner />
         <main className="min-w-0 flex-1 overflow-y-auto">
+          <Suspense
+            fallback={
+              <div className="px-4 py-10 text-xs text-mist-500 sm:px-6" role="status">
+                Loading…
+              </div>
+            }
+          >
           <Routes>
             <Route path="/login" element={<Login />} />
             <Route path="/" element={<Dashboard />} />
@@ -324,6 +331,7 @@ export default function App() {
               }
             />
           </Routes>
+          </Suspense>
         </main>
       </div>
     </div>
