@@ -20,28 +20,27 @@ import { audit, DATABASE_URL, pool, row, rows } from "./db.js";
 import { registerExtended } from "./extended.js";
 import { actorFor, recordUploader } from "./ownership.js";
 import { deliverReset, resetDeliveryConfigured } from "./mail.js";
-import { currentOrg, currentUser, runInOrg, type OrgContext } from "./request-org.js";
+import { missingOrg, type OrgContext } from "./request-org.js";
 import { assertPlainText, retentionHours } from "./uploads.js";
 
 declare module "fastify" {
   interface FastifyRequest {
     sessionUser: SessionUser | null;
+    org: OrgContext | null;
   }
 }
 
 const DEFAULT_ORG = process.env.ATTEST_ORG_SLUG ?? "northwind";
 const DEMO_ACTOR = process.env.ATTEST_RECRUITER_EMAIL ?? "asha.rao@northwind.example";
 
-type Org = { id: string; name: string };
+type Org = { id: string; name: string; slug: string };
 
-/** The organisation this request belongs to: the signed-in account's, or the
- * public demo for an anonymous reader. Never a parameter the caller supplies. */
-async function org(): Promise<Org> {
-  const context = currentOrg();
-  if (context) return { id: context.id, name: context.name };
-  const found = await row<Org>("select id, name from organizations where slug = $1", [DEFAULT_ORG]);
-  if (!found) throw new Error(`organization ${DEFAULT_ORG} is not seeded`);
-  return found;
+/** The organisation this request belongs to, resolved before the handler ran and
+ * attached to the request. A handler that has none is a plumbing bug and says so
+ * rather than quietly answering as the demo organisation. */
+function org(request: { org: OrgContext | null }): Org {
+  if (!request.org) throw missingOrg();
+  return { id: request.org.id, name: request.org.name, slug: request.org.slug };
 }
 
 export async function orgForRequest(
@@ -49,11 +48,11 @@ export async function orgForRequest(
 ): Promise<OrgContext> {
   const found = user
     ? await row<OrgContext>(
-        "select id, name, is_demo from organizations where id = $1",
+        "select id, name, slug, is_demo from organizations where id = $1",
         [user.org_id],
       )
     : await row<OrgContext>(
-        "select id, name, is_demo from organizations where slug = $1",
+        "select id, name, slug, is_demo from organizations where slug = $1",
         [DEFAULT_ORG],
       );
   if (!found) throw new Error("organisation not found for this request");
@@ -75,10 +74,12 @@ function requireRole(...roles: string[]) {
   };
 }
 
-async function recruiter(): Promise<{ id: string; name: string; email: string; role: string }> {
+async function recruiter(
+  request: { sessionUser: SessionUser | null },
+): Promise<{ id: string; name: string; email: string; role: string }> {
   // The signed-in account is the recruiter of record; anonymous writes do not
   // reach here, so the fallback is the seeded demo recruiter.
-  const user = currentUser();
+  const user = request.sessionUser;
   if (user) {
     const existing = await row<{ id: string; name: string; email: string; role: string }>(
       "select id, name, email, role from recruiters where lower(email) = lower($1) and org_id = $2",
@@ -143,12 +144,26 @@ export async function buildApp(): Promise<FastifyInstance> {
   // Resolve the account first, then the organisation it belongs to, and run the
   // rest of the request inside that organisation. done() is called inside the
   // scope, so every handler and query below sees the same tenant.
-  app.addHook("onRequest", (request, _reply, done) => {
-    void (async () => {
-      request.sessionUser = await userForToken(tokenFrom(request)).catch(() => null);
-      const context = await orgForRequest(request.sessionUser);
-      runInOrg(context, request.sessionUser, () => done());
-    })().catch(done);
+  app.addHook("onRequest", async (request) => {
+    request.sessionUser = await userForToken(tokenFrom(request)).catch(() => null);
+  });
+
+  // Resolved once, attached to the request, read by every handler. An account
+  // always gets its own organisation; an anonymous visitor gets the public demo,
+  // and only for a read, because reading the demo is all the link is for.
+  app.addHook("preHandler", async (request, reply) => {
+    if (request.sessionUser) {
+      request.org = await orgForRequest(request.sessionUser);
+      // Which tenant answered is worth being able to see from outside: it is
+      // what the isolation test asserts on, and what an operator checks when a
+      // request comes back with the wrong data.
+      reply.header("x-attest-org", request.org.slug);
+      return;
+    }
+    // A hosted instance never lets an anonymous write reach the demo tenant;
+    // a laptop run does, which is how the local stack and the tests work.
+    const isRead = ["GET", "HEAD", "OPTIONS"].includes(request.method);
+    request.org = isRead || !hosted ? await orgForRequest(null) : null;
   });
 
   app.addHook("onRequest", async (request, reply) => {
@@ -379,14 +394,15 @@ export async function buildApp(): Promise<FastifyInstance> {
     };
   });
 
-  app.get("/api/me", async () => {
-    const [organisation, person] = await Promise.all([org(), recruiter()]);
+  app.get("/api/me", async (request) => {
+    const organisation = org(request);
+    const person = await recruiter(request);
     return { ...person, organization: organisation };
   });
 
   // ---------------------------------------------------------------- jobs
-  app.get("/api/jobs", async () => {
-    const organisation = await org();
+  app.get("/api/jobs", async (request) => {
+    const organisation = await org(request);
     return rows(
       `select ${JOB_COLUMNS},
          (select count(*) from competencies c where c.job_id = j.id)::int as competencies,
@@ -414,7 +430,8 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.post("/api/jobs", async (request, reply) => {
     const input = jobInput.parse(request.body);
-    const [organisation, person] = await Promise.all([org(), recruiter()]);
+    const organisation = org(request);
+    const person = await recruiter(request);
     const created = await row<{ id: string }>(
       `insert into jobs (org_id, created_by, title, company, location, work_mode,
                          salary_min_lpa, salary_max_lpa, raw_jd)
@@ -431,7 +448,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.get("/api/jobs/:id", async (request) => {
     const { id } = request.params as { id: string };
-    const organisation = await org();
+    const organisation = await org(request);
     const job = await row(`select ${JOB_COLUMNS} from jobs j where j.id = $1 and j.org_id = $2`, [
       id,
       organisation.id,
@@ -455,7 +472,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.post("/api/jobs/:id/analyze", async (request) => {
     const { id } = request.params as { id: string };
-    const organisation = await org();
+    const organisation = await org(request);
     const result = await agents.analyzeJob(id);
     await audit(organisation.id, "agent:jd-analysis", "job.analyze", "job", id,
       { competencies: (result.competencies as unknown[]).length });
@@ -474,7 +491,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         message: "nothing to update",
       })
       .parse(request.body);
-    const organisation = await org();
+    const organisation = await org(request);
     const updated = await row(
       `update competencies set
          weight = coalesce($2, weight),
@@ -501,7 +518,7 @@ export async function buildApp(): Promise<FastifyInstance> {
         weight: z.number().min(0.1).max(10).default(1),
       })
       .parse(request.body);
-    const organisation = await org();
+    const organisation = await org(request);
     const created = await row(
       `insert into competencies (job_id, name, slug, category, requirement, weight, rationale)
        values ($1, $2, $3, $4, $5, $6, 'Added by the recruiter')
@@ -519,7 +536,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.delete("/api/competencies/:id", async (request, reply) => {
     requireRole("admin", "recruiter")(request);
     const { id } = request.params as { id: string };
-    const organisation = await org();
+    const organisation = await org(request);
     await rows("delete from competencies where id = $1", [id]);
     await audit(organisation.id, `recruiter:${DEMO_ACTOR}`, "competency.delete", "competency", id);
     reply.status(204);
@@ -545,8 +562,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.post("/api/jobs/:id/screen", async (request) => {
     const { id } = request.params as { id: string };
     const input = z.object({ candidate_ids: z.array(z.string().uuid()).optional() }).parse(request.body ?? {});
-    const organisation = await org();
-    const run = await agents.screen(id, input.candidate_ids);
+    const organisation = await org(request);
+    const run = await agents.screen(id, input.candidate_ids, organisation.id);
     await audit(organisation.id, "agent:screening", "run.create", "job", id,
       { run_id: run.run_id });
     return run;
@@ -642,7 +659,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.get("/api/candidates/:id", async (request) => {
     const { id } = request.params as { id: string };
     const { job_id: jobId } = request.query as { job_id?: string };
-    return agents.candidate(id, jobId);
+    const organisation = org(request);
+    return agents.candidate(id, jobId, organisation.id);
   });
 
   app.post("/api/candidates", async (request, reply) => {
@@ -658,8 +676,8 @@ export async function buildApp(): Promise<FastifyInstance> {
     // The ingest path reads plain text and nothing else, so a PDF or an image is
     // refused here rather than stored as mojibake.
     assertPlainText(input);
-    const organisation = await org();
-    const result = await agents.ingest({ ...input, org_slug: DEFAULT_ORG });
+    const organisation = await org(request);
+    const result = await agents.ingest({ ...input, org_slug: organisation.slug });
     // The account that uploaded it is the account that can take it back out.
     await recordUploader(String(result.candidate_id), request.sessionUser, Boolean(result.duplicate));
     await audit(organisation.id, actorFor(request.sessionUser, DEMO_ACTOR), "candidate.ingest", "candidate",
@@ -671,7 +689,8 @@ export async function buildApp(): Promise<FastifyInstance> {
   app.get("/api/search", async (request) => {
     const { q, k } = request.query as { q?: string; k?: string };
     if (!q || !q.trim()) throw Object.assign(new Error("query is required"), { statusCode: 422 });
-    return agents.search(q, Number(k ?? 8));
+    const organisation = org(request);
+    return agents.search(q, Number(k ?? 8), organisation.id);
   });
 
   // ---------------------------------------------------------------- decisions
@@ -685,7 +704,8 @@ export async function buildApp(): Promise<FastifyInstance> {
         note: z.string().max(2000).optional(),
       })
       .parse(request.body);
-    const [organisation, person] = await Promise.all([org(), recruiter()]);
+    const organisation = org(request);
+    const person = await recruiter(request);
     const created = await row<{ id: string }>(
       `insert into triage_decisions (org_id, job_id, candidate_id, recruiter_id, decision,
                                      reason_code, note)
@@ -713,7 +733,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   app.get("/api/audit", async (request) => {
-    const organisation = await org();
+    const organisation = await org(request);
     const { limit } = request.query as { limit?: string };
     return rows(
       `select a.id, a.actor, a.action, a.entity_type, a.entity_id, a.payload, a.created_at,
@@ -725,8 +745,8 @@ export async function buildApp(): Promise<FastifyInstance> {
     );
   });
 
-  app.get("/api/stats", async () => {
-    const organisation = await org();
+  app.get("/api/stats", async (request) => {
+    const organisation = await org(request);
     const summary = await row(
       `select
          (select count(*) from candidates where org_id = $1)::int as candidates,

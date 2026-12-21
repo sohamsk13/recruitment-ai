@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { agents } from "./agents.js";
 import { audit, row, rows } from "./db.js";
-import { currentOrg } from "./request-org.js";
+import { missingOrg, type OrgContext } from "./request-org.js";
 import { actorFor, mayErase, recordUploader, type UploadedCandidate } from "./ownership.js";
 import { assertPlainText } from "./uploads.js";
 
@@ -12,18 +12,15 @@ const STAGES = ["applied", "screening", "shortlisted", "interview", "offer", "hi
 const DEFAULT_ORG = process.env.ATTEST_ORG_SLUG ?? "northwind";
 const DEMO_ACTOR = process.env.ATTEST_RECRUITER_EMAIL ?? "asha.rao@northwind.example";
 
-async function org(): Promise<{ id: string }> {
-  const context = currentOrg();
-  if (context) return { id: context.id };
-  const found = await row<{ id: string }>("select id from organizations where slug = $1", [DEFAULT_ORG]);
-  if (!found) throw new Error(`organization ${DEFAULT_ORG} is not seeded`);
-  return found;
+function org(request: { org: OrgContext | null }): { id: string; slug: string } {
+  if (!request.org) throw missingOrg();
+  return { id: request.org.id, slug: request.org.slug };
 }
 
 export async function registerExtended(app: FastifyInstance): Promise<void> {
   // ------------------------------------------------------------- dashboard
-  app.get("/api/dashboard", async () => {
-    const organisation = await org();
+  app.get("/api/dashboard", async (request) => {
+    const organisation = org(request);
     // row() can return null; the dashboard always answers with a body, so an
     // empty object is the fallback rather than a 500.
     const summary: Record<string, number> =
@@ -77,7 +74,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
 
   // ------------------------------------------------------------- directory
   app.get("/api/candidates", async (request) => {
-    const organisation = await org();
+    const organisation = org(request);
     const { job_id: jobId } = request.query as { job_id?: string };
     if (jobId) {
       return rows(
@@ -172,7 +169,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
     const input = z
       .object({ candidate_id: z.string().uuid(), stage: z.enum(STAGES) })
       .parse(request.body);
-    const organisation = await org();
+    const organisation = org(request);
     await rows(
       `insert into candidate_stages (org_id, job_id, candidate_id, stage, moved_by)
        values ($1, $2, $3, $4, $5)`,
@@ -190,7 +187,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
     const input = z
       .object({ candidate_id: z.string().uuid(), body: z.string().min(1).max(4000) })
       .parse(request.body);
-    const organisation = await org();
+    const organisation = org(request);
     const created = await row(
       `insert into candidate_notes (org_id, candidate_id, job_id, author, body)
        values ($1, $2, $3, $4, $5) returning id, body, author, created_at`,
@@ -215,7 +212,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
         focus: z.array(z.string()).default([]),
       })
       .parse(request.body);
-    const organisation = await org();
+    const organisation = org(request);
     const created = await row(
       `insert into interviews (org_id, job_id, candidate_id, scheduled_at, duration_min,
                                mode, interviewer, focus)
@@ -248,7 +245,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
           .optional(),
       })
       .parse(request.body);
-    const organisation = await org();
+    const organisation = org(request);
     const updated = await row(
       `update interviews set
          status = coalesce($2, status),
@@ -275,7 +272,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
 
   // ------------------------------------------------------------- analytics
   app.get("/api/analytics", async (request) => {
-    const organisation = await org();
+    const organisation = org(request);
     const { job_id: jobId } = request.query as { job_id?: string };
     const scope = jobId ? "j.org_id = $1 and s.job_id = $2" : "j.org_id = $1";
     const params = jobId ? [organisation.id, jobId] : [organisation.id];
@@ -353,12 +350,12 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
           .max(40),
       })
       .parse(request.body);
-    const organisation = await org();
+    const organisation = org(request);
     const results: Record<string, unknown>[] = [];
     for (const item of input.items) {
       try {
         assertPlainText(item);
-        const result = await agents.ingest({ ...item, org_slug: DEFAULT_ORG });
+        const result = await agents.ingest({ ...item, org_slug: organisation.slug });
         await recordUploader(String(result.candidate_id), request.sessionUser, Boolean(result.duplicate));
         results.push({
           filename: item.filename ?? "pasted",
@@ -386,7 +383,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
   // document can always remove it again; an admin can remove anything.
   app.delete("/api/candidates/:id", async (request, reply) => {
     const { id } = request.params as { id: string };
-    const organisation = await org();
+    const organisation = org(request);
     const found = await row<{ id: string; full_name: string } & UploadedCandidate>(
       `select id, full_name, uploaded_by_user_id, uploaded_by_email
          from candidates where id = $1`,
@@ -413,7 +410,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
 
   app.get("/api/candidates/:id/similar", async (request) => {
     const { id } = request.params as { id: string };
-    return agents.similar(id);
+    return agents.similar(id, org(request).id);
   });
 
   // ------------------------------------------------------------- copilot + verify
@@ -421,12 +418,12 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
     const { q, job_id: jobId } = request.query as { q?: string; job_id?: string };
     if (!q || !q.trim()) throw Object.assign(new Error("question is required"), { statusCode: 422 });
     if (!jobId) throw Object.assign(new Error("job_id is required"), { statusCode: 422 });
-    return agents.copilot(q, jobId);
+    return agents.copilot(q, jobId, org(request).id);
   });
 
   app.post("/api/jobs/:id/verify", async (request) => {
     const { id } = request.params as { id: string };
-    const organisation = await org();
+    const organisation = org(request);
     const result = await agents.verify(id);
     await audit(organisation.id, "agent:verification", "job.verify", "job", id, result as Record<string, unknown>);
     return result;

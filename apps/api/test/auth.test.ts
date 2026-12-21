@@ -11,6 +11,9 @@ let orgId = "";
 let userId = "";
 
 beforeAll(async () => {
+  // The suite makes deliberate failed sign-ins; a leftover lock from an earlier
+  // file would turn the 401 this file expects into a 429.
+  await rows("delete from login_attempts where ip = '127.0.0.1'");
   const org = await row<{ id: string }>("select id from organizations order by created_at limit 1");
   orgId = org!.id;
   const created = await row<{ id: string }>(

@@ -72,6 +72,10 @@ afterAll(async () => {
       created.emails.map((email) => email.toLowerCase()),
     ]);
   }
+  // The sign-in attempts this file makes are failures by design (an old
+  // password, a wrong one); leaving them would trip the per-address lock in
+  // whichever test file runs next.
+  await rows("delete from login_attempts where lower(email) like '%@example.test'");
   await new Promise<void>((resolve) => mail.close(() => resolve()));
   await app.close();
   await pool.end();

@@ -326,11 +326,16 @@ def score_job(job_id: str, run_id: str | None, candidate_ids: list[str] | None =
     return ranked
 
 
-def candidate_bundle(candidate_id: str, job_id: str | None = None) -> dict[str, Any]:
+def candidate_bundle(candidate_id: str, job_id: str | None = None,
+                     org_id: str | None = None) -> dict[str, Any]:
     """Everything the evidence drawer needs: the profile, the source documents,
     and the claims grouped by competency."""
     with db.cursor() as cur:
-        cur.execute("select * from candidates where id = %s", (candidate_id,))
+        if org_id:
+            cur.execute("select * from candidates where id = %s and org_id = %s",
+                        (candidate_id, org_id))
+        else:
+            cur.execute("select * from candidates where id = %s", (candidate_id,))
         candidate = cur.fetchone()
         if not candidate:
             raise LookupError("candidate not found")

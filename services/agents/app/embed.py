@@ -108,7 +108,7 @@ def _vector_literal(vector: list[float]) -> str:
     return "[" + ",".join(f"{value:.6f}" for value in vector) + "]"
 
 
-def search(query: str, limit: int = 10) -> list[dict[str, Any]]:
+def search(query: str, limit: int = 10, org_id: str | None = None) -> list[dict[str, Any]]:
     """Hybrid retrieval: cosine similarity blended with keyword rank."""
     vector = _vector_literal(embed_texts([query])[0])
     rows = db.fetch_all(
@@ -125,11 +125,12 @@ def search(query: str, limit: int = 10) -> list[dict[str, Any]]:
         join candidates cand on cand.id = c.candidate_id
         cross join q
         where c.embedding is not null
+          and (%s::uuid is null or cand.org_id = %s::uuid)
         order by (0.75 * (1 - (c.embedding <=> q.qv))
                   + 0.25 * least(1.0, ts_rank(to_tsvector('english', c.content), q.tsq) * 8)) desc
         limit %s
         """,
-        (vector, query, limit),
+        (vector, query, org_id, org_id, limit),
     )
     for row in rows:
         row["score"] = round(

@@ -135,7 +135,9 @@ def analyze(job_id: str) -> dict[str, Any]:
 
 
 @app.post("/screen")
-def screen(request: ScreenRequest, tasks: BackgroundTasks) -> dict[str, Any]:
+def screen(request: ScreenRequest, tasks: BackgroundTasks,
+           org_id: str | None = None) -> dict[str, Any]:
+    _job_in_org(request.job_id, org_id)
     try:
         run_id = orchestrator.create_run(request.job_id, request.candidate_ids)
     except LookupError as error:
@@ -171,10 +173,18 @@ def get_run(run_id: str) -> dict[str, Any]:
     return run
 
 
+def _job_in_org(job_id: str, org_id: str | None) -> None:
+    if not org_id:
+        return
+    if not db.fetch_one("select id from jobs where id = %s and org_id = %s", (job_id, org_id)):
+        raise HTTPException(status_code=404, detail="job not found")
+
+
 @app.get("/candidates/{candidate_id}")
-def get_candidate(candidate_id: str, job_id: str | None = None) -> dict[str, Any]:
+def get_candidate(candidate_id: str, job_id: str | None = None,
+                  org_id: str | None = None) -> dict[str, Any]:
     try:
-        return pipeline.candidate_bundle(candidate_id, job_id)
+        return pipeline.candidate_bundle(candidate_id, job_id, org_id)
     except LookupError as error:
         raise HTTPException(status_code=404, detail=str(error)) from error
 
@@ -224,24 +234,30 @@ def run_verification(job_id: str) -> dict[str, Any]:
 
 
 @app.get("/candidates/{candidate_id}/similar")
-def similar(candidate_id: str, k: int = 5) -> dict[str, Any]:
+def similar(candidate_id: str, k: int = 5, org_id: str | None = None) -> dict[str, Any]:
+    if org_id and not db.fetch_one(
+        "select id from candidates where id = %s and org_id = %s", (candidate_id, org_id)
+    ):
+        raise HTTPException(status_code=404, detail="candidate not found")
     return {"candidates": verify.similar_candidates(candidate_id, min(k, 10))}
 
 
 @app.get("/copilot")
-def ask(q: str, job_id: str) -> dict[str, Any]:
+def ask(q: str, job_id: str, org_id: str | None = None) -> dict[str, Any]:
     if not q.strip():
         raise HTTPException(status_code=422, detail="question is empty")
+    _job_in_org(job_id, org_id)
     result = copilot.answer(q, job_id)
     result["engine"] = llm.provider().name
     return result
 
 
 @app.get("/search")
-def search(q: str, k: int = 10) -> dict[str, Any]:
+def search(q: str, k: int = 10, org_id: str | None = None) -> dict[str, Any]:
     if not q.strip():
         raise HTTPException(status_code=422, detail="query is empty")
-    return {"query": q, "backend": embed.backend(), "results": embed.search(q, min(k, 25))}
+    return {"query": q, "backend": embed.backend(),
+            "results": embed.search(q, min(k, 25), org_id)}
 
 
 @app.get("/integrity")

@@ -33,23 +33,29 @@ export const agents = {
   analyzeJob: (jobId: string) => call<Record<string, unknown>>(`/jobs/${jobId}/analyze`, { method: "POST" }),
   ingest: (payload: Record<string, unknown>) =>
     call<Record<string, unknown>>("/ingest", { method: "POST", body: JSON.stringify(payload) }),
-  screen: (jobId: string, candidateIds?: string[]) =>
-    call<{ run_id: string; status: string }>("/screen", {
+  screen: (jobId: string, candidateIds?: string[], orgId?: string) =>
+    call<{ run_id: string; status: string }>(`/screen${orgId ? `?org_id=${orgId}` : ""}`, {
       method: "POST",
       body: JSON.stringify({ job_id: jobId, candidate_ids: candidateIds }),
     }),
   resumeRun: (runId: string) =>
     call<Record<string, unknown>>(`/runs/${runId}/resume`, { method: "POST" }),
-  candidate: (candidateId: string, jobId?: string) =>
+  candidate: (candidateId: string, jobId?: string, orgId?: string) =>
     call<Record<string, unknown>>(
-      `/candidates/${candidateId}${jobId ? `?job_id=${jobId}` : ""}`,
+      `/candidates/${candidateId}?${jobId ? `job_id=${jobId}&` : ""}${orgId ? `org_id=${orgId}` : ""}`,
     ),
-  search: (query: string, k = 8) =>
-    call<Record<string, unknown>>(`/search?q=${encodeURIComponent(query)}&k=${k}`),
-  similar: (candidateId: string) =>
-    call<Record<string, unknown>>(`/candidates/${candidateId}/similar`),
-  copilot: (query: string, jobId: string) =>
-    call<Record<string, unknown>>(`/copilot?q=${encodeURIComponent(query)}&job_id=${jobId}`),
+  search: (query: string, k = 8, orgId?: string) =>
+    call<Record<string, unknown>>(
+      `/search?q=${encodeURIComponent(query)}&k=${k}${orgId ? `&org_id=${orgId}` : ""}`,
+    ),
+  similar: (candidateId: string, orgId?: string) =>
+    call<Record<string, unknown>>(
+      `/candidates/${candidateId}/similar${orgId ? `?org_id=${orgId}` : ""}`,
+    ),
+  copilot: (query: string, jobId: string, orgId?: string) =>
+    call<Record<string, unknown>>(
+      `/copilot?q=${encodeURIComponent(query)}&job_id=${jobId}${orgId ? `&org_id=${orgId}` : ""}`,
+    ),
   verify: (jobId: string) =>
     call<Record<string, unknown>>(`/jobs/${jobId}/verify`, { method: "POST" }),
   rediscover: (jobId: string) =>
