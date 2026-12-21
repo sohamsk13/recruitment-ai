@@ -36,9 +36,19 @@ def reset() -> None:
 
 
 def ensure_org() -> tuple[str, str]:
+    # is_demo and retention_days are set here as well as in the migrations,
+    # because a fresh database runs the migrations before anything is seeded and
+    # their UPDATEs match no rows. That is exactly the case a new deployment
+    # hits, and without this the demo organisation came out unflagged and with
+    # no retention window.
     row = db.fetch_one(
-        """insert into organizations (name, slug) values (%s, %s)
-           on conflict (slug) do update set name = excluded.name returning id""",
+        """insert into organizations (name, slug, is_demo, retention_days)
+           values (%s, %s, true, 1)
+           on conflict (slug) do update set
+             name = excluded.name,
+             is_demo = true,
+             retention_days = coalesce(organizations.retention_days, excluded.retention_days)
+           returning id""",
         (ORG["name"], ORG["slug"]),
     )
     org_id = row["id"]

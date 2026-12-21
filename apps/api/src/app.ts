@@ -755,11 +755,6 @@ export async function buildApp(): Promise<FastifyInstance> {
     return { ...summary, by_strength: byStrength };
   });
 
-  app.get("/api/status", async () => ({
-    database_url: DATABASE_URL.replace(/:[^:@/]+@/, ":***@"),
-    pool_total: pool.totalCount,
-  }));
-
   await registerExtended(app);
 
   return app;
