@@ -92,7 +92,10 @@ class OpenAICompatibleProvider:
                 response.raise_for_status()
                 body = response.json()
                 break
-            except httpx.TransportError:
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                # The provider never took the request, so a retry is cheap. A read
+                # timeout is not: retrying it would spend three times the
+                # configured 45s before the deterministic path even started.
                 if attempt == self.ATTEMPTS - 1:
                     raise
                 time.sleep(self.BACKOFF_SECONDS[min(attempt, len(self.BACKOFF_SECONDS) - 1)])

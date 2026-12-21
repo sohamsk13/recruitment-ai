@@ -185,3 +185,77 @@ def test_provider_does_not_retry_a_bad_key(monkeypatch):
     else:  # pragma: no cover
         raise AssertionError("a 401 must surface, not be retried")
     assert calls["n"] == 1
+
+
+def test_provider_does_not_retry_a_read_timeout(monkeypatch):
+    """A slow provider must fall back at once, not three times over.
+
+    The configured timeout is 45s; retrying a read timeout would hold an ingest
+    request for over two minutes before the deterministic extraction ran.
+    """
+    import httpx
+
+    from app import llm as llm_module
+
+    calls = {"n": 0}
+
+    class SlowClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            calls["n"] += 1
+            raise httpx.ReadTimeout("provider did not answer")
+
+    monkeypatch.setattr(llm_module.httpx, "Client", SlowClient)
+    monkeypatch.setattr(llm_module.time, "sleep", lambda _seconds: None)
+    provider = llm_module.OpenAICompatibleProvider("key", "model")
+    with pytest.raises(httpx.ReadTimeout):
+        provider.complete_json("system", "user")
+    assert calls["n"] == 1
+
+
+def test_provider_retries_a_connection_that_never_opened(monkeypatch):
+    import httpx
+
+    from app import llm as llm_module
+
+    calls = {"n": 0}
+
+    class FakeResponse:
+        status_code = 200
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": '{"ok": 1}'}}], "usage": {"total_tokens": 3}}
+
+    class FlakyClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise httpx.ConnectError("connection refused")
+            return FakeResponse()
+
+    monkeypatch.setattr(llm_module.httpx, "Client", FlakyClient)
+    monkeypatch.setattr(llm_module.time, "sleep", lambda _seconds: None)
+    provider = llm_module.OpenAICompatibleProvider("key", "model")
+    assert provider.complete_json("system", "user").data == {"ok": 1}
+    assert calls["n"] == 2
