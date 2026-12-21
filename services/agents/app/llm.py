@@ -9,6 +9,7 @@ never add a claim the documents do not contain."""
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -51,6 +52,22 @@ class OpenAICompatibleProvider:
         if base_url:
             self.base_url = base_url.rstrip("/")
 
+    # A rate limit or a five-hundred is the provider saying "not now", not "no".
+    # Retrying those twice turns a lost model pass into a slow one; retrying a
+    # bad key or a bad request would only waste the caller's time, so those are
+    # never retried.
+    RETRY_STATUS = frozenset({408, 429, 500, 502, 503, 504})
+    ATTEMPTS = 3
+    BACKOFF_SECONDS = (0.5, 1.5)
+
+    @classmethod
+    def _pause_for(cls, response: "httpx.Response", attempt: int) -> float:
+        """Respect a Retry-After the provider sent, within a few seconds."""
+        header = response.headers.get("retry-after", "").strip()
+        if header.isdigit():
+            return min(float(header), 5.0)
+        return cls.BACKOFF_SECONDS[min(attempt, len(cls.BACKOFF_SECONDS) - 1)]
+
     def _post(self, system: str, user: str, json_mode: bool) -> Completion:
         payload: dict[str, Any] = {
             "model": self.model,
@@ -60,14 +77,25 @@ class OpenAICompatibleProvider:
         }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
-        with httpx.Client(timeout=config.LLM_TIMEOUT) as client:
-            response = client.post(
-                f"{self.base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {self.api_key}"},
-                json=payload,
-            )
-            response.raise_for_status()
-            body = response.json()
+        body: dict[str, Any] = {}
+        for attempt in range(self.ATTEMPTS):
+            try:
+                with httpx.Client(timeout=config.LLM_TIMEOUT) as client:
+                    response = client.post(
+                        f"{self.base_url}/chat/completions",
+                        headers={"Authorization": f"Bearer {self.api_key}"},
+                        json=payload,
+                    )
+                if response.status_code in self.RETRY_STATUS and attempt < self.ATTEMPTS - 1:
+                    time.sleep(self._pause_for(response, attempt))
+                    continue
+                response.raise_for_status()
+                body = response.json()
+                break
+            except httpx.TransportError:
+                if attempt == self.ATTEMPTS - 1:
+                    raise
+                time.sleep(self.BACKOFF_SECONDS[min(attempt, len(self.BACKOFF_SECONDS) - 1)])
         content = body["choices"][0]["message"]["content"]
         tokens = int(body.get("usage", {}).get("total_tokens", 0))
         if json_mode:

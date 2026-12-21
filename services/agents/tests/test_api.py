@@ -2,9 +2,11 @@
 
 import uuid
 
+import pytest
+
 from fastapi.testclient import TestClient
 
-from app import db
+from app import db, pipeline
 from app.main import app
 from tests.conftest import RESUME
 
@@ -73,3 +75,113 @@ def test_similar_candidates_names_each_person_once():
     ids = [str(item["candidate_id"]) for item in similar]
     assert len(ids) == len(set(ids))
     assert candidate_id not in ids
+
+
+def test_ingest_leaves_nothing_behind_when_a_late_step_fails(monkeypatch):
+    """A failure after the document insert must not leave a candidate behind.
+
+    The pool runs autocommit, so without an explicit transaction the candidate
+    and its document were committed before the claim insert ran, and a provider
+    or embedding failure produced a half-ingested candidate that the API
+    reported as an error.
+    """
+    email = f"rollback-{uuid.uuid4().hex[:6]}@example.com"
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("embedding backend fell over")
+
+    monkeypatch.setattr(pipeline.embed, "store_chunks", boom)
+    with pytest.raises(RuntimeError):
+        client.post("/ingest", json={"text": RESUME, "filename": "rb.txt", "email": email})
+    assert db.fetch_one("select id from candidates where email = %s", (email,)) is None
+    assert db.fetch_one(
+        "select d.id from documents d join candidates c on c.id = d.candidate_id where c.email = %s",
+        (email,),
+    ) is None
+
+
+def test_provider_retries_a_rate_limit_then_succeeds(monkeypatch):
+    """One 429 from the provider must not cost the model pass."""
+    import httpx
+
+    from app import llm as llm_module
+
+    calls = {"n": 0}
+
+    class FakeResponse:
+        status_code = 200
+        headers = {}
+
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": '{"ok": true}'}}], "usage": {"total_tokens": 7}}
+
+    class RateLimited:
+        status_code = 429
+        headers = {"retry-after": "0"}
+
+        def raise_for_status(self):
+            raise httpx.HTTPStatusError("rate limited", request=None, response=None)
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            calls["n"] += 1
+            return RateLimited() if calls["n"] == 1 else FakeResponse()
+
+    monkeypatch.setattr(llm_module.httpx, "Client", FakeClient)
+    monkeypatch.setattr(llm_module.time, "sleep", lambda _seconds: None)
+    provider = llm_module.OpenAICompatibleProvider("key", "model")
+    completion = provider.complete_json("system", "user")
+    assert completion.data == {"ok": True}
+    assert calls["n"] == 2
+
+
+def test_provider_does_not_retry_a_bad_key(monkeypatch):
+    import httpx
+
+    from app import llm as llm_module
+
+    calls = {"n": 0}
+
+    class Unauthorised:
+        status_code = 401
+        headers = {}
+
+        def raise_for_status(self):
+            raise httpx.HTTPStatusError("unauthorised", request=None, response=None)
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, *args, **kwargs):
+            calls["n"] += 1
+            return Unauthorised()
+
+    monkeypatch.setattr(llm_module.httpx, "Client", FakeClient)
+    monkeypatch.setattr(llm_module.time, "sleep", lambda _seconds: None)
+    provider = llm_module.OpenAICompatibleProvider("key", "model")
+    try:
+        provider.complete_json("system", "user")
+    except httpx.HTTPStatusError:
+        pass
+    else:  # pragma: no cover
+        raise AssertionError("a 401 must surface, not be retried")
+    assert calls["n"] == 1

@@ -30,6 +30,20 @@ def cursor() -> Iterator[psycopg.Cursor]:
             yield cur
 
 
+@contextmanager
+def transaction() -> Iterator[psycopg.Cursor]:
+    """One unit of work: every statement inside commits together, or none does.
+
+    The pool runs autocommit, which is right for the read paths and wrong for a
+    write that spans several tables: without this, a failure halfway through an
+    ingest leaves a candidate and a document behind with no claims against them.
+    """
+    with pool().connection() as conn:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                yield cur
+
+
 def fetch_all(query: str, params: tuple | dict = ()) -> list[dict[str, Any]]:
     with cursor() as cur:
         cur.execute(query, params)

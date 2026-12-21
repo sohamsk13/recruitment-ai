@@ -53,8 +53,16 @@ def ingest_candidate(payload: dict[str, Any], actor: str = "agent:ingest") -> di
         profile["email"] = f"unknown-{digest}@attest.local"
     profile["full_name"] = profile.get("full_name") or "Unknown candidate"
 
-    with db.cursor() as cur:
-        org = db.org_id(payload.get("org_slug"))
+    org = db.org_id(payload.get("org_slug"))
+    # Ask the model before anything is written. A provider timeout then holds no
+    # transaction open and leaves no half-ingested candidate behind, and the
+    # writes below commit together or not at all.
+    model_rows: list[dict] = []
+    gate = llm.GateReport()
+    if llm.provider().available:
+        model_rows, gate = llm.propose_claims(text, list(SKILLS), parsed["skills"])
+
+    with db.transaction() as cur:
         cur.execute(
             """insert into candidates
                  (org_id, full_name, email, phone, location, headline, years_experience,
@@ -111,12 +119,6 @@ def ingest_candidate(payload: dict[str, Any], actor: str = "agent:ingest") -> di
         document_id = cur.fetchone()["id"]
 
         inserted = 0
-        model_rows: list[dict] = []
-        gate = llm.GateReport()
-        if llm.provider().available:
-            model_rows, gate = llm.propose_claims(
-                text, list(SKILLS), parsed["skills"]
-            )
         for row in parsed["evidence"]:
             cur.execute(
                 """insert into evidence
