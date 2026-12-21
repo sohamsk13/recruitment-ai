@@ -66,6 +66,10 @@ export default function Evaluation() {
     queryFn: () => extended.evaluations(jobId || undefined),
   });
   const selected = params.get("set") ?? sets?.[0]?.id ?? "";
+  // A set belongs to one requisition, so when the page opens without a
+  // requisition in the URL the requisition follows the set that is showing.
+  // Without this the two controls disagreed with the report underneath them.
+  const effectiveJob = jobId || sets?.find((set) => set.id === selected)?.job_id || "";
   const { data: detail } = useQuery({
     queryKey: ["evaluation", selected],
     queryFn: () => extended.evaluation(selected),
@@ -107,7 +111,7 @@ export default function Evaluation() {
         throw new Error("that file has no labels array; expected { name, k, labels: [{ email, outcome, group }] }");
       }
       return extended.importEvaluation({
-        job_id: jobId,
+        job_id: effectiveJob,
         name: parsed.name ?? file.name.replace(/\.json$/i, ""),
         k: parsed.k ?? 10,
         provenance: parsed.provenance ?? `imported from ${file.name}`,
@@ -158,7 +162,7 @@ export default function Evaluation() {
         actions={
           <>
             <select
-              value={jobId}
+              value={effectiveJob}
               onChange={(event) => setParam("job_id", event.target.value)}
               className="rounded-lg border border-ink-700 bg-ink-900 px-2 py-1.5 text-2xs text-mist-300"
               aria-label="Requisition"
@@ -212,14 +216,7 @@ export default function Evaluation() {
           </div>
         ) : null}
 
-        {!jobId ? (
-          <div className="panel px-4 py-6 text-xs text-mist-400">
-            Pick a requisition. A labelled set belongs to one requisition, because precision at k is
-            only meaningful against a specific shortlist.
-          </div>
-        ) : null}
-
-        {jobId && !sets?.length ? (
+        {!sets?.length ? (
           <div className="panel px-4 py-5">
             <div className="flex items-center gap-2 text-[13px] font-medium text-mist-200">
               <Upload size={15} className="text-iris-400" aria-hidden />
@@ -229,6 +226,12 @@ export default function Evaluation() {
               A JSON file of candidates whose real outcome is known. Labels are matched to this
               requisition&apos;s pool by email; anyone not in the pool is reported, never created.
             </p>
+            {!effectiveJob ? (
+              <p className="mt-1 text-2xs text-amber-400">
+                Pick a requisition first: a labelled set belongs to one requisition, because
+                precision at k is only meaningful against a specific shortlist.
+              </p>
+            ) : null}
             <pre className="mt-3 overflow-x-auto rounded-control border border-ink-700 bg-ink-900 p-3 text-2xs text-mist-400">
 {`{
   "name": "Payments round, November",
@@ -255,7 +258,7 @@ export default function Evaluation() {
                 type="button"
                 className="btn px-2.5 py-1.5 text-2xs"
                 onClick={() => fileRef.current?.click()}
-                disabled={importFile.isPending}
+                disabled={importFile.isPending || !effectiveJob}
               >
                 {importFile.isPending ? <Spinner /> : <Upload size={13} aria-hidden />}
                 Choose a file
