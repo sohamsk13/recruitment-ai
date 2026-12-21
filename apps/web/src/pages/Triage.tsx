@@ -316,12 +316,15 @@ export default function Triage() {
                 </div>
               ) : null}
 
-              <div className="sticky bottom-0 mt-5 -mx-6 border-t border-ink-700 bg-ink-950/95 px-6 py-3 backdrop-blur">
-                <div className="flex items-center gap-2">
+              {/* At 360px the reason select plus three buttons overflowed the
+                  row and Reject was clipped to a single letter, and the sticky
+                  bar sat on top of the last cards with nothing to clear it. */}
+              <div className="sticky bottom-0 mt-5 -mx-6 border-t border-ink-700 bg-ink-950/95 px-3 py-3 backdrop-blur sm:px-6">
+                <div className="flex flex-wrap items-center gap-2">
                   <select
                     value={reason}
                     onChange={(event) => setReason(event.target.value)}
-                    className="rounded-lg border border-ink-600 bg-ink-850 px-2 py-1.5 text-2xs text-mist-300 outline-none"
+                    className="w-full rounded-lg border border-ink-600 bg-ink-850 px-2 py-1.5 text-2xs text-mist-300 outline-none sm:w-auto"
                   >
                     {REASONS.map((option) => (
                       <option key={option.value} value={option.value}>
