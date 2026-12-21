@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { agents } from "./agents.js";
 import { audit, row, rows } from "./db.js";
+import { currentOrg } from "./request-org.js";
 import { actorFor, mayErase, recordUploader, type UploadedCandidate } from "./ownership.js";
 import { assertPlainText } from "./uploads.js";
 
@@ -12,6 +13,8 @@ const DEFAULT_ORG = process.env.ATTEST_ORG_SLUG ?? "northwind";
 const DEMO_ACTOR = process.env.ATTEST_RECRUITER_EMAIL ?? "asha.rao@northwind.example";
 
 async function org(): Promise<{ id: string }> {
+  const context = currentOrg();
+  if (context) return { id: context.id };
   const found = await row<{ id: string }>("select id from organizations where slug = $1", [DEFAULT_ORG]);
   if (!found) throw new Error(`organization ${DEFAULT_ORG} is not seeded`);
   return found;

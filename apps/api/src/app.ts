@@ -1,3 +1,5 @@
+import { createHash, randomBytes } from "node:crypto";
+
 import cors from "@fastify/cors";
 import Fastify, { type FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -17,6 +19,8 @@ import {
 import { audit, DATABASE_URL, pool, row, rows } from "./db.js";
 import { registerExtended } from "./extended.js";
 import { actorFor, recordUploader } from "./ownership.js";
+import { deliverReset, resetDeliveryConfigured } from "./mail.js";
+import { currentOrg, currentUser, runInOrg, type OrgContext } from "./request-org.js";
 import { assertPlainText, retentionHours } from "./uploads.js";
 
 declare module "fastify" {
@@ -30,13 +34,64 @@ const DEMO_ACTOR = process.env.ATTEST_RECRUITER_EMAIL ?? "asha.rao@northwind.exa
 
 type Org = { id: string; name: string };
 
+/** The organisation this request belongs to: the signed-in account's, or the
+ * public demo for an anonymous reader. Never a parameter the caller supplies. */
 async function org(): Promise<Org> {
+  const context = currentOrg();
+  if (context) return { id: context.id, name: context.name };
   const found = await row<Org>("select id, name from organizations where slug = $1", [DEFAULT_ORG]);
   if (!found) throw new Error(`organization ${DEFAULT_ORG} is not seeded`);
   return found;
 }
 
+export async function orgForRequest(
+  user: { org_id: string } | null,
+): Promise<OrgContext> {
+  const found = user
+    ? await row<OrgContext>(
+        "select id, name, is_demo from organizations where id = $1",
+        [user.org_id],
+      )
+    : await row<OrgContext>(
+        "select id, name, is_demo from organizations where slug = $1",
+        [DEFAULT_ORG],
+      );
+  if (!found) throw new Error("organisation not found for this request");
+  return found;
+}
+
+/** Roles are a closed set. A route that names them gets a 403 for anyone else. */
+function requireRole(...roles: string[]) {
+  return (request: { sessionUser: SessionUser | null }): void => {
+    // No account at all is the local-development case: the hosted write guard
+    // has already refused it, so this check is about which signed-in role may.
+    if (!request.sessionUser) return;
+    const role = request.sessionUser.role;
+    if (!roles.includes(role)) {
+      throw Object.assign(new Error(`this needs one of: ${roles.join(", ")}`), {
+        statusCode: 403,
+      });
+    }
+  };
+}
+
 async function recruiter(): Promise<{ id: string; name: string; email: string; role: string }> {
+  // The signed-in account is the recruiter of record; anonymous writes do not
+  // reach here, so the fallback is the seeded demo recruiter.
+  const user = currentUser();
+  if (user) {
+    const existing = await row<{ id: string; name: string; email: string; role: string }>(
+      "select id, name, email, role from recruiters where lower(email) = lower($1) and org_id = $2",
+      [user.email, user.org_id],
+    );
+    if (existing) return existing;
+    const created = await row<{ id: string; name: string; email: string; role: string }>(
+      `insert into recruiters (org_id, name, email, role) values ($1, $2, $3, $4)
+       returning id, name, email, role`,
+      [user.org_id, user.name, user.email, user.role],
+    );
+    return created!;
+  }
   const found = await row<{ id: string; name: string; email: string; role: string }>(
     "select id, name, email, role from recruiters where email = $1",
     [DEMO_ACTOR],
@@ -85,8 +140,15 @@ export async function buildApp(): Promise<FastifyInstance> {
     app.log.warn("WEB_ORIGIN is not set: any origin may call this API with credentials");
   }
 
-  app.addHook("onRequest", async (request) => {
-    request.sessionUser = await userForToken(tokenFrom(request)).catch(() => null);
+  // Resolve the account first, then the organisation it belongs to, and run the
+  // rest of the request inside that organisation. done() is called inside the
+  // scope, so every handler and query below sees the same tenant.
+  app.addHook("onRequest", (request, _reply, done) => {
+    void (async () => {
+      request.sessionUser = await userForToken(tokenFrom(request)).catch(() => null);
+      const context = await orgForRequest(request.sessionUser);
+      runInOrg(context, request.sessionUser, () => done());
+    })().catch(done);
   });
 
   app.addHook("onRequest", async (request, reply) => {
@@ -164,6 +226,120 @@ export async function buildApp(): Promise<FastifyInstance> {
     // bearer token, which does not depend on the browser accepting a
     // third-party cookie for the API's hostname.
     return { user: publicUser(found), token };
+  });
+
+  // ------------------------------------------------------------- sign-up
+  const signupBody = z.object({
+    company: z.string().trim().min(2).max(120),
+    name: z.string().trim().min(2).max(120),
+    email: z.string().trim().email().max(200),
+    password: z.string().min(10).max(400),
+  });
+
+  function slugify(value: string): string {
+    return value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40) || "workspace";
+  }
+
+  app.post("/api/auth/signup", async (request, reply) => {
+    const body = signupBody.parse(request.body ?? {});
+    const taken = await row<{ id: string }>(
+      "select id from users where lower(email) = lower($1)",
+      [body.email],
+    );
+    if (taken) {
+      throw Object.assign(new Error("that email already has an account"), { statusCode: 409 });
+    }
+    // A slug is a public name for a tenant, so two companies called the same
+    // thing get distinct ones rather than sharing a workspace.
+    const base = slugify(body.company);
+    let slug = base;
+    for (let attempt = 1; attempt < 50; attempt += 1) {
+      const clash = await row<{ id: string }>("select id from organizations where slug = $1", [slug]);
+      if (!clash) break;
+      slug = `${base}-${attempt + 1}`;
+    }
+    const organisation = await row<{ id: string; name: string }>(
+      "insert into organizations (name, slug) values ($1, $2) returning id, name",
+      [body.company, slug],
+    );
+    const created = await row<{ id: string; email: string; name: string; role: string; org_id: string }>(
+      `insert into users (org_id, email, name, role, password_hash)
+       values ($1, $2, $3, 'admin', $4)
+       returning id, email, name, role, org_id`,
+      [organisation!.id, body.email, body.name, hashPassword(body.password)],
+    );
+    const token = signSession(created!.id);
+    reply.header("set-cookie", sessionCookie(token, hosted));
+    reply.status(201);
+    return {
+      user: { id: created!.id, email: created!.email, name: created!.name, role: created!.role },
+      organisation: { id: organisation!.id, name: organisation!.name, slug },
+      token,
+    };
+  });
+
+  // ------------------------------------------------------- password reset
+  // A reset request answers the same way whether or not the address exists, so
+  // the endpoint cannot be used to find out who has an account here.
+  app.post("/api/auth/reset/request", async (request, reply) => {
+    const body = z.object({ email: z.string().trim().email().max(200) }).parse(request.body ?? {});
+    if (!resetDeliveryConfigured()) {
+      throw Object.assign(
+        new Error("password reset is not configured on this instance"),
+        { statusCode: 503 },
+      );
+    }
+    const user = await row<{ id: string; email: string }>(
+      "select id, email from users where lower(email) = lower($1) and disabled_at is null",
+      [body.email],
+    );
+    if (user) {
+      const token = randomBytes(32).toString("base64url");
+      const hash = createHash("sha256").update(token).digest("hex");
+      await rows(
+        `insert into password_resets (user_id, token_hash, expires_at)
+         values ($1, $2, now() + interval '1 hour')`,
+        [user.id, hash],
+      );
+      const link = `${process.env.WEB_ORIGIN?.split(",")[0] ?? "http://localhost:5173"}/login?reset=${token}`;
+      await deliverReset({
+        to: user.email,
+        subject: "Reset your Attest password",
+        text: `Someone asked to reset the password for this account. If it was you, open ${link} within the hour. If not, ignore this message.`,
+      });
+    }
+    reply.status(202);
+    return { accepted: true };
+  });
+
+  app.post("/api/auth/reset/confirm", async (request) => {
+    const body = z
+      .object({
+        token: z.string().min(20).max(200),
+        password: z.string().min(10).max(400),
+      })
+      .parse(request.body ?? {});
+    const hash = createHash("sha256").update(body.token).digest("hex");
+    const reset = await row<{ id: string; user_id: string }>(
+      `select id, user_id from password_resets
+        where token_hash = $1 and used_at is null and expires_at > now()`,
+      [hash],
+    );
+    if (!reset) {
+      throw Object.assign(new Error("that reset link is not valid or has expired"), {
+        statusCode: 400,
+      });
+    }
+    await rows("update users set password_hash = $1, updated_at = now() where id = $2", [
+      hashPassword(body.password),
+      reset.user_id,
+    ]);
+    await rows("update password_resets set used_at = now() where id = $1", [reset.id]);
+    return { reset: true };
   });
 
   app.post("/api/auth/logout", async (_request, reply) => {
@@ -255,7 +431,11 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   app.get("/api/jobs/:id", async (request) => {
     const { id } = request.params as { id: string };
-    const job = await row(`select ${JOB_COLUMNS} from jobs j where j.id = $1`, [id]);
+    const organisation = await org();
+    const job = await row(`select ${JOB_COLUMNS} from jobs j where j.id = $1 and j.org_id = $2`, [
+      id,
+      organisation.id,
+    ]);
     if (!job) throw Object.assign(new Error("job not found"), { statusCode: 404 });
     const competencies = await rows(
       `select id, slug, name, category, requirement, weight, rationale, jd_quote,
@@ -283,6 +463,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   app.patch("/api/competencies/:id", async (request) => {
+    requireRole("admin", "recruiter")(request);
     const { id } = request.params as { id: string };
     const input = z
       .object({
@@ -309,6 +490,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   app.post("/api/competencies", async (request, reply) => {
+    requireRole("admin", "recruiter")(request);
     const input = z
       .object({
         job_id: z.string().uuid(),
@@ -335,6 +517,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   app.delete("/api/competencies/:id", async (request, reply) => {
+    requireRole("admin", "recruiter")(request);
     const { id } = request.params as { id: string };
     const organisation = await org();
     await rows("delete from competencies where id = $1", [id]);
