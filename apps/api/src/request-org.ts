@@ -13,6 +13,7 @@ export type OrgContext = {
   name: string;
   slug: string;
   is_demo: boolean;
+  retention_days: number | null;
 };
 
 export type UserContext = {

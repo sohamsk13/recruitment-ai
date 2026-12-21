@@ -21,6 +21,7 @@ import { registerExtended } from "./extended.js";
 import { actorFor, recordUploader } from "./ownership.js";
 import { deliverReset, resetDeliveryConfigured } from "./mail.js";
 import { missingOrg, type OrgContext } from "./request-org.js";
+import { requireRole } from "./roles.js";
 import { assertPlainText, retentionHours } from "./uploads.js";
 
 declare module "fastify" {
@@ -48,30 +49,15 @@ export async function orgForRequest(
 ): Promise<OrgContext> {
   const found = user
     ? await row<OrgContext>(
-        "select id, name, slug, is_demo from organizations where id = $1",
+        "select id, name, slug, is_demo, retention_days from organizations where id = $1",
         [user.org_id],
       )
     : await row<OrgContext>(
-        "select id, name, slug, is_demo from organizations where slug = $1",
+        "select id, name, slug, is_demo, retention_days from organizations where slug = $1",
         [DEFAULT_ORG],
       );
   if (!found) throw new Error("organisation not found for this request");
   return found;
-}
-
-/** Roles are a closed set. A route that names them gets a 403 for anyone else. */
-function requireRole(...roles: string[]) {
-  return (request: { sessionUser: SessionUser | null }): void => {
-    // No account at all is the local-development case: the hosted write guard
-    // has already refused it, so this check is about which signed-in role may.
-    if (!request.sessionUser) return;
-    const role = request.sessionUser.role;
-    if (!roles.includes(role)) {
-      throw Object.assign(new Error(`this needs one of: ${roles.join(", ")}`), {
-        statusCode: 403,
-      });
-    }
-  };
 }
 
 async function recruiter(
@@ -368,8 +354,9 @@ export async function buildApp(): Promise<FastifyInstance> {
       read_only: demoOnly,
       requires_auth: !demoOnly,
       // The cockpit states the retention window from this number, so the notice
-      // cannot drift from what the sweep actually does.
-      upload_retention_hours: retentionHours(),
+      // cannot drift from what the sweep actually does. Null means this
+      // organisation keeps what it uploads.
+      upload_retention_hours: retentionHours(request.org?.retention_days ?? null),
     };
   });
 

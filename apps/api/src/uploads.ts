@@ -13,13 +13,17 @@
 
 import { audit, row, rows } from "./db.js";
 
-const DEFAULT_RETENTION_HOURS = 24;
-
-export function retentionHours(): number {
-  const configured = Number(process.env.ATTEST_UPLOAD_RETENTION_HOURS ?? "");
-  if (Number.isFinite(configured) && configured > 0) return configured;
-  return DEFAULT_RETENTION_HOURS;
+/** The window for one organisation, in hours, or null when it keeps data.
+ * Retention is the tenant's setting: an instance-wide window would delete a
+ * customer's uploads on the demo's schedule. */
+export function retentionHours(retentionDays: number | null | undefined): number | null {
+  if (retentionDays === null || retentionDays === undefined) return null;
+  if (!Number.isFinite(retentionDays) || retentionDays <= 0) return null;
+  return retentionDays * 24;
 }
+
+/** The demo organisation's window when it has none recorded yet. */
+export const DEFAULT_RETENTION_HOURS = 24;
 
 /** Extensions the ingest path can actually read. Anything else is a binary
  * format we have no parser for, and accepting its bytes as text would store
@@ -70,41 +74,51 @@ export type RetentionErase = {
  * Each removal writes its own audit row, so a deletion is a record rather than a
  * gap. Returns what it erased so a caller (or a test) can see it happened. */
 export async function sweepExpiredUploads(now = new Date()): Promise<RetentionErase[]> {
-  const hours = retentionHours();
-  const cutoff = new Date(now.getTime() - hours * 60 * 60 * 1000);
-  const expired = await rows<{ id: string; org_id: string; full_name: string; uploaded_by_email: string | null }>(
-    `select id, org_id, full_name, uploaded_by_email
-       from candidates
-      where uploaded_by_user_id is not null
-        and created_at < $1
-      order by created_at`,
-    [cutoff],
+  const organisations = await rows<{ id: string; retention_days: number | null }>(
+    "select id, retention_days from organizations where retention_days is not null",
   );
   const erased: RetentionErase[] = [];
-  for (const candidate of expired) {
-    await rows("delete from candidates where id = $1", [candidate.id]);
-    await audit(candidate.org_id, "system:retention", "candidate.retention_erase", "candidate",
-      candidate.id, {
-        full_name: candidate.full_name,
+  for (const organisation of organisations) {
+    const hours = retentionHours(organisation.retention_days);
+    if (hours === null) continue;
+    const cutoff = new Date(now.getTime() - hours * 60 * 60 * 1000);
+    const expired = await rows<{ id: string; full_name: string; uploaded_by_email: string | null }>(
+      `select id, full_name, uploaded_by_email
+         from candidates
+        where org_id = $1
+          and uploaded_by_user_id is not null
+          and created_at < $2
+        order by created_at`,
+      [organisation.id, cutoff],
+    );
+    for (const candidate of expired) {
+      await rows("delete from candidates where id = $1", [candidate.id]);
+      await audit(organisation.id, "system:retention", "candidate.retention_erase", "candidate",
+        candidate.id, {
+          full_name: candidate.full_name,
+          uploaded_by_email: candidate.uploaded_by_email,
+          retention_hours: hours,
+        });
+      erased.push({
+        candidate_id: candidate.id,
         uploaded_by_email: candidate.uploaded_by_email,
-        retention_hours: hours,
+        full_name: candidate.full_name,
       });
-    erased.push({
-      candidate_id: candidate.id,
-      uploaded_by_email: candidate.uploaded_by_email,
-      full_name: candidate.full_name,
-    });
+    }
   }
   return erased;
 }
 
 /** The operator's view: how many uploaded candidates are past retention now. */
 export async function expiredUploadCount(now = new Date()): Promise<number> {
-  const cutoff = new Date(now.getTime() - retentionHours() * 60 * 60 * 1000);
   const counted = await row<{ n: number }>(
-    `select count(*)::int as n from candidates
-      where uploaded_by_user_id is not null and created_at < $1`,
-    [cutoff],
+    `select count(*)::int as n
+       from candidates c
+       join organizations o on o.id = c.org_id
+      where o.retention_days is not null
+        and c.uploaded_by_user_id is not null
+        and c.created_at < $1 - make_interval(days => o.retention_days)`,
+    [now],
   );
   return counted?.n ?? 0;
 }

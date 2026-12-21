@@ -297,7 +297,7 @@ export type Session = {
   requires_auth: boolean;
   /** Hours an uploaded candidate survives before the retention sweep erases it.
    * The demo notices state this number rather than a hardcoded one. */
-  upload_retention_hours?: number;
+  upload_retention_hours?: number | null;
 };
 
 export const api = {

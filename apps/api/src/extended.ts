@@ -5,6 +5,7 @@ import { z } from "zod";
 import { agents } from "./agents.js";
 import { audit, row, rows } from "./db.js";
 import { missingOrg, type OrgContext } from "./request-org.js";
+import { requireRole } from "./roles.js";
 import { actorFor, mayErase, recordUploader, type UploadedCandidate } from "./ownership.js";
 import { assertPlainText } from "./uploads.js";
 
@@ -386,8 +387,8 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
     const organisation = org(request);
     const found = await row<{ id: string; full_name: string } & UploadedCandidate>(
       `select id, full_name, uploaded_by_user_id, uploaded_by_email
-         from candidates where id = $1`,
-      [id],
+         from candidates where id = $1 and org_id = $2`,
+      [id, organisation.id],
     );
     if (!found) throw Object.assign(new Error("candidate not found"), { statusCode: 404 });
     // On a hosted instance the hook above has already refused anyone signed out;
@@ -411,6 +412,40 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
   app.get("/api/candidates/:id/similar", async (request) => {
     const { id } = request.params as { id: string };
     return agents.similar(id, org(request).id);
+  });
+
+  // ---------------------------------------------------------------- export
+  // A customer's own data, in one file: candidates, their claims, and the
+  // decisions recorded about them. Admin only, and scoped to the caller's
+  // organisation by construction rather than by a parameter.
+  app.get("/api/export", async (request, reply) => {
+    requireRole("admin")(request);
+    const organisation = org(request);
+    const candidates = await rows<Record<string, unknown>>(
+      `select c.id, c.full_name, c.email, c.location, c.headline, c.years_experience,
+              c.created_at, c.uploaded_by_email,
+              (select count(*) from evidence e where e.candidate_id = c.id)::int as claims,
+              (select count(*) from documents d where d.candidate_id = c.id)::int as documents
+         from candidates c where c.org_id = $1 order by c.created_at`,
+      [organisation.id],
+    );
+    const decisions = await rows<Record<string, unknown>>(
+      `select id, candidate_id, job_id, decision, reason_code, note, created_at
+         from triage_decisions where org_id = $1 order by created_at`,
+      [organisation.id],
+    );
+    const jobs = await rows<Record<string, unknown>>(
+      `select id, title, status, created_at from jobs where org_id = $1 order by created_at`,
+      [organisation.id],
+    );
+    reply.header("content-disposition", `attachment; filename="attest-export-${organisation.slug}.json"`);
+    return {
+      exported_at: new Date().toISOString(),
+      organisation: { id: organisation.id, slug: organisation.slug },
+      candidates,
+      jobs,
+      decisions,
+    };
   });
 
   // ------------------------------------------------------------- copilot + verify
