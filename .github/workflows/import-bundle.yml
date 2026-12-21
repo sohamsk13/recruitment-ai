@@ -12,6 +12,11 @@ name: import-bundle
 # run. Creating the branch is itself a push, so a run with no bundle in it does
 # nothing and keeps the branch; the run that carries the bundle does the import
 # and then deletes the branch.
+#
+# It refuses to import a bundle whose history does not contain the current main
+# tip. A bundle cut from an older SHA would otherwise drop every commit that
+# landed since it was cut, so a stale bundle fails the run instead of rewriting
+# main, and the import branch is kept so the bundle can be inspected.
 
 on:
   push:
@@ -45,12 +50,28 @@ jobs:
             echo "imported=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "imported=true" >> "$GITHUB_OUTPUT"
-          echo "pushing $BUNDLE"
+
+          REMOTE="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           git init -q /tmp/imp
           cd /tmp/imp
           git fetch -q "$BUNDLE" 'refs/heads/main:refs/remotes/imported/main'
-          git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" refs/remotes/imported/main:refs/heads/main
+          WANT=$(git rev-parse refs/remotes/imported/main)
+
+          # Full history, not a shallow fetch: ancestry is the whole question here.
+          git fetch -q "$REMOTE" refs/heads/main:refs/remotes/origin/main
+          HAVE=$(git rev-parse refs/remotes/origin/main)
+          echo "main is at $HAVE, the bundle's main is $WANT"
+
+          if ! git merge-base --is-ancestor "$HAVE" "$WANT"; then
+            echo "::error::refusing to import: main is at $HAVE and the bundle's main is $WANT, which does not contain it"
+            echo "main is untouched and the import branch is kept for inspection"
+            exit 1
+          fi
+
+          # A normal push, not a force: if main moved since the fetch above, GitHub
+          # rejects this rather than letting the workflow overwrite the new commit.
+          git push "$REMOTE" refs/remotes/imported/main:refs/heads/main
+          echo "imported=true" >> "$GITHUB_OUTPUT"
 
       - name: Delete the import branch
         if: steps.move.outputs.imported == 'true'
