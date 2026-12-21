@@ -7,11 +7,22 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+
+import psycopg
 from typing import Any
 
 from . import db, embed, jd as jd_module, llm, rank
 from .extract import extract
 from .skills import SKILLS
+
+
+class ConflictError(ValueError):
+    """The caller already has this candidate.
+
+    Distinct from ValueError because it is not a bad request: the payload is
+    fine and the answer is "you already have them", which the API turns into a
+    409 rather than a 422.
+    """
 
 
 def _audit(cur, org_id: str, actor: str, action: str, entity_type: str,
@@ -63,28 +74,67 @@ def ingest_candidate(payload: dict[str, Any], actor: str = "agent:ingest") -> di
         model_rows, gate = llm.propose_claims(text, list(SKILLS), parsed["skills"])
 
     with db.transaction() as cur:
+        # The address is unique inside an organisation, not across the database.
+        # A cross-tenant address therefore creates a candidate of this
+        # organisation's own, and the same address twice in one organisation is
+        # a conflict the caller resolves: merging two people silently because
+        # they share an address is how a pool ends up with one record for two
+        # candidates, and the earlier version did exactly that across tenants.
         cur.execute(
-            """insert into candidates
-                 (org_id, full_name, email, phone, location, headline, years_experience,
-                  current_company, current_title, expected_ctc_lpa)
-               values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-               on conflict (email) do update set
-                 full_name = excluded.full_name,
-                 phone = coalesce(excluded.phone, candidates.phone),
-                 location = coalesce(excluded.location, candidates.location),
-                 headline = coalesce(excluded.headline, candidates.headline),
-                 years_experience = greatest(candidates.years_experience,
-                                             excluded.years_experience),
-                 current_company = coalesce(excluded.current_company, candidates.current_company),
-                 current_title = coalesce(excluded.current_title, candidates.current_title),
-                 updated_at = now()
-               returning id""",
-            (org, profile["full_name"], profile["email"], profile.get("phone"),
-             profile.get("location"), profile.get("headline"), profile.get("years_experience"),
-             profile.get("current_company"), profile.get("current_title"),
-             profile.get("expected_ctc_lpa")),
+            "select id from candidates where org_id = %s and lower(email) = lower(%s)",
+            (org, profile["email"]),
         )
-        candidate_id = cur.fetchone()["id"]
+        found = cur.fetchone()
+        if found:
+            candidate_id = found["id"]
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            cur.execute(
+                """select d.id,
+                          (select count(*) from evidence e where e.document_id = d.id) as claims,
+                          (select count(*) from document_chunks c where c.document_id = d.id) as chunks
+                   from documents d where d.candidate_id = %s and d.sha256 = %s""",
+                (candidate_id, digest),
+            )
+            same = cur.fetchone()
+            if same:
+                # Same bytes for the same person: re-ingesting must not duplicate
+                # claims, so this stays a successful no-op.
+                return {
+                    "candidate_id": candidate_id,
+                    "document_id": same["id"],
+                    "profile": profile,
+                    "evidence_count": 0,
+                    "chunks": 0,
+                    "skills": parsed["skills"],
+                    "projects": parsed["projects"],
+                    "duplicate": True,
+                }
+            raise ConflictError(
+                f"{profile['email']} is already a candidate in this organisation; "
+                "open that candidate instead of uploading them again"
+            )
+
+        try:
+            cur.execute(
+                """insert into candidates
+                     (org_id, full_name, email, phone, location, headline, years_experience,
+                      current_company, current_title, expected_ctc_lpa)
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   returning id""",
+                (org, profile["full_name"], profile["email"], profile.get("phone"),
+                 profile.get("location"), profile.get("headline"), profile.get("years_experience"),
+                 profile.get("current_company"), profile.get("current_title"),
+                 profile.get("expected_ctc_lpa")),
+            )
+            candidate_id = cur.fetchone()["id"]
+        except psycopg.errors.UniqueViolation as error:
+            # Two requests for the same person in the same organisation, one
+            # arriving while the other is inserting. The answer is the same as
+            # the lookup above would have given.
+            raise ConflictError(
+                f"{profile['email']} is already a candidate; "
+                "open that candidate instead of uploading them again"
+            ) from error
 
         digest = hashlib.sha256(text.encode()).hexdigest()
         cur.execute(

@@ -29,7 +29,8 @@ async function call<T>(path: string, init: RequestInit = {}, context?: CallConte
     const error = new Error(detail) as Error & { statusCode?: number };
     // A missing candidate or requisition is the caller's answer, not a server
     // fault: pass the service's 404 through so a stale link does not read as 500.
-    if (response.status === 404 || response.status === 422) error.statusCode = response.status;
+    // 409 is the same kind of answer: the caller already has this candidate.
+    if ([404, 409, 422].includes(response.status)) error.statusCode = response.status;
     throw error;
   }
   return body as T;

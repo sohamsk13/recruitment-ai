@@ -156,6 +156,10 @@ def health() -> dict[str, Any]:
 def ingest(request: IngestRequest) -> dict[str, Any]:
     try:
         return pipeline.ingest_candidate(request.model_dump(exclude_none=True))
+    except pipeline.ConflictError as error:
+        # Not a bad payload: the caller already has this candidate. 409 says so
+        # without inviting them to fix the request.
+        raise HTTPException(status_code=409, detail=str(error)) from error
     except ValueError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
 
