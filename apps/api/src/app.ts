@@ -341,6 +341,10 @@ export async function buildApp(): Promise<FastifyInstance> {
   // ---------------------------------------------------------------- screening
   app.get("/api/jobs/:id/ranked", async (request) => {
     const { id } = request.params as { id: string };
+    // An empty or malformed id used to reach Postgres and come back as a 500.
+    if (!z.string().uuid().safeParse(id).success) {
+      throw Object.assign(new Error("invalid requisition id"), { statusCode: 400 });
+    }
     return rows(
       `select candidate_id, full_name, headline, location, years_experience, current_company,
               score, rank, blocked, must_coverage, evidence_count, summary, coverage, gaps,

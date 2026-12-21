@@ -41,7 +41,15 @@ export default function CandidatePage() {
   const jobId = urlJobId || bundle?.job_id || "";
   const job = jobs?.find((row) => row.id === jobId);
   const { data: similar } = useQuery({ queryKey: ["similar", id], queryFn: () => extended.similar(id) });
-  const { data: ranked } = useQuery({ queryKey: ["ranked", jobId], queryFn: () => api.ranked(jobId) });
+  // Opening a candidate from the whole pool means there is no requisition yet;
+  // asking for /jobs//ranked with an empty id answered 500, so the query waits
+  // until a requisition is known (the bundle resolves the one it was scored
+  // against when the link does not carry one).
+  const { data: ranked } = useQuery({
+    queryKey: ["ranked", jobId],
+    queryFn: () => api.ranked(jobId),
+    enabled: Boolean(jobId),
+  });
   const { canWrite, session } = useSession();
 
   const decide = useMutation({

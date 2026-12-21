@@ -68,6 +68,12 @@ describe("attest api", () => {
     }
   });
 
+  it("refuses a malformed requisition id instead of failing the query", async () => {
+    const empty = await app.inject({ url: "/api/jobs//ranked" });
+    const nonsense = await app.inject({ url: "/api/jobs/not-a-uuid/ranked" });
+    expect([empty.statusCode, nonsense.statusCode]).toEqual([400, 400]);
+  });
+
   it("refuses a weight outside the allowed range", async () => {
     const job = (await app.inject({ url: `/api/jobs/${jobId}` })).json();
     const competencyId = job.competencies[0].id;

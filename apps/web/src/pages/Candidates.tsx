@@ -90,8 +90,8 @@ export default function Candidates() {
         }
       />
       <div className="px-4 py-4 sm:px-6">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative w-full min-w-0 sm:w-auto sm:flex-1">
             <Search size={13} className="absolute left-3 top-2.5 text-mist-600" />
             <input
               value={query}
@@ -124,8 +124,8 @@ export default function Candidates() {
           </select>
         </div>
 
-        <div className="panel mt-3 overflow-hidden">
-          <table className="w-full text-2xs">
+        <div className={clsx("panel mt-3 overflow-hidden", rows.length === 0 && "hidden")}>
+          <table className="hidden w-full text-2xs sm:table">
             <thead className="bg-ink-850 text-left text-mist-600">
               <tr>
                 <th className="px-3 py-2 font-medium">Candidate</th>
@@ -171,17 +171,49 @@ export default function Candidates() {
               ))}
             </tbody>
           </table>
-          {rows.length === 0 ? (
-            <div className="px-4 py-8 text-center">
-              <p className="text-xs text-mist-400">No candidates in view.</p>
-              <p className="mx-auto mt-1.5 max-w-md text-2xs text-mist-600">
-                This is a public demo on made-up candidates, so real CVs do not
-                belong here: anyone with the link can read what is uploaded.{" "}
-                {retentionCopy(session?.upload_retention_hours)}
-              </p>
-            </div>
-          ) : null}
         </div>
+
+        {/* A six-column table on a 390px screen showed the name and nothing
+            else: match, stage and flags were simply cut off. Below sm the same
+            rows are cards, so the score and the stage are on the phone too. */}
+        <div className="mt-3 divide-y divide-ink-800 overflow-hidden rounded-card border border-ink-700 bg-ink-900 shadow-panel sm:hidden">
+          {rows.map((row) => (
+            <Link
+              key={row.id}
+              to={`/candidates/${row.id}?job_id=${jobId}`}
+              className="flex items-center gap-3 px-3 py-2.5 active:bg-ink-850"
+            >
+              <span className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-iris-500/12 text-[10px] font-semibold text-iris-500">
+                {row.full_name.split(" ").map((part) => part[0]).slice(0, 2).join("")}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium text-mist-100">{row.full_name}</span>
+                <span className="block truncate text-2xs text-mist-600">{row.headline}</span>
+                <span className="mt-1 flex items-center gap-2 text-2xs">
+                  <span className="capitalize text-mist-400">{row.stage ?? "screening"}</span>
+                  {row.score ? (
+                    <span className="text-mist-500">{Number(row.score).toFixed(1)} match</span>
+                  ) : null}
+                  {row.flag_count ? (
+                    <span className="text-amber-400">{row.flag_count} flags</span>
+                  ) : null}
+                </span>
+              </span>
+              {row.score ? <ScoreBar score={Number(row.score)} width={40} /> : null}
+            </Link>
+          ))}
+        </div>
+
+        {rows.length === 0 ? (
+          <div className="panel mt-3 px-4 py-8 text-center">
+            <p className="text-xs text-mist-400">No candidates in view.</p>
+            <p className="mx-auto mt-1.5 max-w-md text-2xs text-mist-600">
+              This is a public demo on made-up candidates, so real CVs do not
+              belong here: anyone with the link can read what is uploaded.{" "}
+              {retentionCopy(session?.upload_retention_hours)}
+            </p>
+          </div>
+        ) : null}
       </div>
     </>
   );
