@@ -12,7 +12,7 @@ from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
-from . import copilot, db, embed, llm, orchestrator, pipeline, verify
+from . import copilot, db, embed, evaluate, llm, orchestrator, pipeline, verify
 
 app = FastAPI(title="Attest agent service", version="1.0.0")
 
@@ -108,6 +108,30 @@ class ScreenRequest(BaseModel):
 
 class RediscoverRequest(BaseModel):
     job_id: str
+
+
+class EvaluationCandidate(BaseModel):
+    """One candidate as the ranker saw them. The coverage list is carried
+    through because the ranking's tie-break reads it: a report that ordered the
+    pool differently from the product would be measuring nothing."""
+
+    candidate_id: str
+    score: float = 0
+    must_coverage: float = 0
+    evidence_count: int = 0
+    coverage: list[dict[str, Any]] = Field(default_factory=list)
+
+
+class EvaluationLabel(BaseModel):
+    candidate_id: str
+    outcome: str
+    group_label: str | None = None
+
+
+class EvaluationRequest(BaseModel):
+    k: int = 10
+    candidates: list[EvaluationCandidate]
+    labels: list[EvaluationLabel] = Field(default_factory=list)
 
 
 @app.get("/health")
@@ -268,6 +292,19 @@ def search(q: str, k: int = 10, org_id: str | None = None) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail="query is empty")
     return {"query": q, "backend": embed.backend(),
             "results": embed.search(q, min(k, 25), org_id)}
+
+
+@app.post("/evaluate")
+def run_evaluation(request: EvaluationRequest) -> dict[str, Any]:
+    """Score the ranker against a labelled set.
+
+    Pure computation over the rows the API sends: this service does not read the
+    labels, so the report cannot depend on state the caller did not snapshot.
+    """
+    try:
+        return evaluate.report(request.model_dump())
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
 
 
 @app.get("/integrity")

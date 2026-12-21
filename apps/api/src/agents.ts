@@ -74,6 +74,10 @@ export const agents = {
     ),
   verify: (jobId: string) =>
     call<Record<string, unknown>>(`/jobs/${jobId}/verify`, { method: "POST" }),
+  /** The accuracy and fairness report. Pure computation over rows the API sends,
+   * so the result depends only on what was snapshotted, not on current state. */
+  evaluate: (payload: Record<string, unknown>, context?: CallContext) =>
+    call<Record<string, unknown>>("/evaluate", { method: "POST", body: JSON.stringify(payload) }, context),
   rediscover: (jobId: string) =>
     call<Record<string, unknown>>("/rediscover", {
       method: "POST",

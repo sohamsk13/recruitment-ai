@@ -440,6 +440,25 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
       `select id, title, status, created_at from jobs where org_id = $1 order by created_at`,
       [organisation.id],
     );
+    // The accuracy and fairness work is the tenant's data too: the labelled sets
+    // they imported, the group labels they supplied, and the runs they made. An
+    // export that left it behind would strand the one artifact a customer needs
+    // to answer a regulator.
+    const evaluations = await rows<Record<string, unknown>>(
+      `select s.id, s.job_id, s.name, s.k, s.provenance, s.created_at,
+              (select coalesce(json_agg(json_build_object(
+                        'candidate_id', l.candidate_id, 'outcome', l.outcome,
+                        'group_label', l.group_label) order by l.created_at)
+                      , '[]'::json) from evaluation_labels l where l.set_id = s.id) as labels,
+              (select coalesce(json_agg(json_build_object(
+                        'id', r.id, 'k', r.k, 'verdict', r.verdict,
+                        'sample_size', r.sample_size, 'input_hash', r.input_hash,
+                        'result_hash', r.result_hash, 'created_at', r.created_at)
+                        order by r.created_at)
+                      , '[]'::json) from evaluation_runs r where r.set_id = s.id) as runs
+         from evaluation_sets s where s.org_id = $1 order by s.created_at`,
+      [organisation.id],
+    );
     reply.header("content-disposition", `attachment; filename="attest-export-${organisation.slug}.json"`);
     return {
       exported_at: new Date().toISOString(),
@@ -447,6 +466,7 @@ export async function registerExtended(app: FastifyInstance): Promise<void> {
       candidates,
       jobs,
       decisions,
+      evaluations,
     };
   });
 

@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "services" / "agents"))
 sys.path.insert(0, str(ROOT))
 
-from app import db, orchestrator, pipeline  # noqa: E402
+from app import db, evaluate, orchestrator, pipeline  # noqa: E402
 from seed.candidates import all_candidates  # noqa: E402
 from seed.jobs import JOBS  # noqa: E402
 
@@ -32,6 +32,7 @@ def reset() -> None:
     with db.cursor() as cur:
         cur.execute("truncate audit_log, triage_decisions, candidate_scores, agent_runs,"
                     " evidence, document_chunks, documents, candidates, competencies, jobs,"
+                    " evaluation_runs, evaluation_labels, evaluation_sets,"
                     " recruiters restart identity cascade")
 
 
@@ -91,7 +92,8 @@ def ensure_jobs(org_id: str, recruiter_id: str) -> list[str]:
 # A seed that only ingests candidates leaves an empty pipeline, and an empty
 # pipeline is the first thing a reader judges. These moves are deterministic so
 # the screenshots and the numbers in the README agree every time.
-EXPECTED = {"jobs": 2, "candidates": 24, "documents": 24, "evidence": 525}
+EXPECTED = {"jobs": 2, "candidates": 24, "documents": 24, "evidence": 525,
+            "evaluation_sets": 1, "evaluation_labels": 24, "evaluation_runs": 1}
 STAGE_PLAN = [("offer", 1), ("interview", 2), ("shortlisted", 10)]
 
 
@@ -205,6 +207,73 @@ def demo_workflow(org_id: str, job_id: str, recruiter_id: str) -> dict[str, int]
     return {"offer": len(offer), "interview": len(interviews), "shortlisted": len(shortlisted)}
 
 
+# --------------------------------------------------------------- evaluation
+# The accuracy and fairness report needs a pool whose right answers are known.
+# This loads one from the same JSON shape the import endpoint accepts, so the
+# demo exercises the import path rather than a seed-only shortcut.
+EVAL_FIXTURE = ROOT / "seed" / "eval" / "payments-round.json"
+
+
+def ensure_evaluation(org_id: str, job_id: str) -> dict[str, int]:
+    fixture = json.loads(EVAL_FIXTURE.read_text())
+    emails = [label["email"].lower() for label in fixture["labels"]]
+    found = db.fetch_all(
+        "select id, lower(email) as email from candidates"
+        " where org_id = %s and lower(email) = any(%s)",
+        (org_id, emails),
+    )
+    by_email = {row["email"]: row["id"] for row in found}
+    set_row = db.fetch_one(
+        """insert into evaluation_sets (org_id, job_id, name, k, provenance)
+           values (%s, %s, %s, %s, %s)
+           on conflict (job_id, name) do update
+             set k = excluded.k, provenance = excluded.provenance
+           returning id""",
+        (org_id, job_id, fixture["name"], fixture["k"], fixture["provenance"]),
+    )
+    set_id = set_row["id"]
+    db.execute("delete from evaluation_labels where set_id = %s", (set_id,))
+    db.execute("delete from evaluation_runs where set_id = %s", (set_id,))
+
+    inserted = 0
+    for label in fixture["labels"]:
+        candidate_id = by_email.get(label["email"].lower())
+        if not candidate_id:
+            continue
+        db.execute(
+            """insert into evaluation_labels (org_id, set_id, candidate_id, outcome, group_label)
+               values (%s, %s, %s, %s, %s)""",
+            (org_id, set_id, candidate_id, label["outcome"], label.get("group")),
+        )
+        inserted += 1
+
+    # One stored run, computed the way the API computes it, so the page has a
+    # report to show a visitor who cannot start one (a run is a write).
+    candidates = db.fetch_all(
+        """select candidate_id, score::float8 as score, must_coverage::float8 as must_coverage,
+                  evidence_count, coverage
+             from candidate_scores where job_id = %s and org_id = %s""",
+        (job_id, org_id),
+    )
+    labels = db.fetch_all(
+        "select candidate_id, outcome, group_label from evaluation_labels"
+        " where set_id = %s and org_id = %s",
+        (set_id, org_id),
+    )
+    outcome = evaluate.report({"k": fixture["k"], "candidates": candidates, "labels": labels})
+    db.execute(
+        """insert into evaluation_runs
+             (org_id, set_id, job_id, k, engine, inputs, input_hash, result, result_hash,
+              sample_size, verdict)
+           values (%s, %s, %s, %s, 'deterministic', %s, %s, %s, %s, %s, %s)""",
+        (org_id, set_id, job_id, fixture["k"], json.dumps(outcome["inputs"]),
+         outcome["input_hash"], json.dumps(outcome["report"]), outcome["result_hash"],
+         outcome["report"]["sample"]["labelled"], outcome["report"]["verdict"]),
+    )
+    return {"labels": inserted, "unmatched": len(emails) - inserted,
+            "verdict": outcome["report"]["verdict"]}
+
+
 # --------------------------------------------------------------- seed assertions
 def counts() -> dict[str, int]:
     row = db.fetch_one(
@@ -212,6 +281,9 @@ def counts() -> dict[str, int]:
                   (select count(*) from candidates) as candidates,
                   (select count(*) from documents) as documents,
                   (select count(*) from evidence) as evidence,
+                  (select count(*) from evaluation_sets) as evaluation_sets,
+                  (select count(*) from evaluation_labels) as evaluation_labels,
+                  (select count(*) from evaluation_runs) as evaluation_runs,
                   (select count(*) from v_evidence_integrity) as mismatched"""
     )
     return {key: int(value) for key, value in row.items()}
@@ -301,6 +373,8 @@ def main() -> None:
         # at the top of the funnel so the funnel does not read as all-in.
         moved = demo_workflow(org_id, job_ids[0], recruiter_id)
         print(f"demo workflow {job_ids[0]}: {moved}")
+        evaluation = ensure_evaluation(org_id, job_ids[0])
+        print(f"labelled set on {job_ids[0]}: {evaluation}")
 
     # The agents worked before the recruiter did, so their audit rows sit behind
     # the human ones: an activity feed that opens on machine noise reads wrong.

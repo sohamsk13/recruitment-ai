@@ -10,6 +10,7 @@ import {
   MessageSquareQuote,
   Menu,
   Network,
+  Scale,
   Search,
   Settings as SettingsIcon,
   ShieldCheck,
@@ -29,6 +30,7 @@ const Candidates = lazy(() => import("./pages/Candidates"));
 const Compare = lazy(() => import("./pages/Compare"));
 const Copilot = lazy(() => import("./pages/Copilot"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
+const Evaluation = lazy(() => import("./pages/Evaluation"));
 const Graph = lazy(() => import("./pages/Graph"));
 const Interviews = lazy(() => import("./pages/Interviews"));
 const JobWorkspace = lazy(() => import("./pages/JobWorkspace"));
@@ -62,6 +64,7 @@ const GROUPS = [
   {
     label: "Governance",
     items: [
+      { to: "/evaluations", label: "Accuracy & fairness", icon: Scale, end: false },
       { to: "/audit", label: "Audit trail", icon: ShieldCheck, end: false },
       { to: "/settings", label: "Settings", icon: SettingsIcon, end: false },
     ],
@@ -318,6 +321,7 @@ export default function App() {
             <Route path="/copilot" element={<Copilot />} />
             <Route path="/search" element={<SearchPage />} />
             <Route path="/analytics" element={<Analytics />} />
+            <Route path="/evaluations" element={<Evaluation />} />
             <Route path="/audit" element={<Audit />} />
             <Route
               path="*"

@@ -300,6 +300,140 @@ export type Session = {
   upload_retention_hours?: number | null;
 };
 
+// ------------------------------------------------------- accuracy and fairness
+// The report a recruiter can hand to a committee: what the ranking got right,
+// who it missed, and how each group was treated. Every figure carries whether
+// the sample can support it.
+export type EvaluationRankRow = {
+  candidate_id: string;
+  full_name: string | null;
+  rank: number;
+  score: number;
+  must_coverage: number;
+  evidence_count: number;
+  outcome: "hired" | "shortlisted" | "rejected" | null;
+  group_label: string | null;
+  in_top_k: boolean;
+};
+
+export type EvaluationGroupRow = {
+  group: string;
+  n_ranked: number;
+  selected: number;
+  selection_rate: number | null;
+  selection_rate_ci: [number, number] | null;
+  n_labelled: number;
+  positives: number;
+  positive_rate: number | null;
+  positive_rate_ci: [number, number] | null;
+  supported: boolean;
+};
+
+export type EvaluationImpact = {
+  assessable: boolean;
+  ratio: number | null;
+  ratio_ci: [number, number] | null;
+  four_fifths_met: boolean | null;
+  lowest: { group: string; rate: number; n: number } | null;
+  highest: { group: string; rate: number; n: number } | null;
+  reason: string | null;
+};
+
+export type EvaluationReport = {
+  k: number;
+  k_effective: number;
+  sample: {
+    labelled: number;
+    positives: number;
+    negatives: number;
+    ranked: number;
+    labelled_in_top_k: number;
+    unlabelled_in_top_k: number;
+    labels_unmatched: string[];
+    unlabelled_ranked: number;
+  };
+  minimums: { labelled: number; positives: number; group: number; four_fifths: number };
+  precision: {
+    k: number;
+    hits: number;
+    hit_ids: string[];
+    precision_at_k: number | null;
+    recall_at_k: number | null;
+    precision_ci: [number, number] | null;
+    supported: boolean;
+  };
+  misses: { candidate_id: string; full_name: string | null; rank: number; score: number; outcome: string }[];
+  surprises: { candidate_id: string; full_name: string | null; rank: number; score: number; outcome: string }[];
+  groups: EvaluationGroupRow[];
+  fairness: { assessed: boolean; supported: boolean; impact: EvaluationImpact | null; label_impact: EvaluationImpact | null };
+  needs: {
+    labelled: { have: number; need: number; short_by: number };
+    positives: { have: number; need: number; short_by: number };
+    per_group: { group: string; have: number; need: number; short_by: number }[];
+  };
+  verdict: "insufficient" | "partial" | "supported";
+  summary: string;
+  ranking: EvaluationRankRow[];
+};
+
+export type EvaluationSet = {
+  id: string;
+  job_id: string;
+  job_title: string;
+  name: string;
+  k: number;
+  provenance: string;
+  created_at: string;
+  labels: number;
+  positives: number;
+  latest_run_id: string | null;
+  latest_verdict: "insufficient" | "partial" | "supported" | null;
+  latest_sample_size: number | null;
+  latest_run_at: string | null;
+};
+
+export type EvaluationRun = {
+  id: string;
+  set_id: string;
+  job_id: string;
+  k: number;
+  input_hash: string;
+  result_hash: string;
+  sample_size: number;
+  verdict: "insufficient" | "partial" | "supported";
+  created_at: string;
+  set_name?: string;
+  job_title?: string;
+  result: EvaluationReport;
+};
+
+export type EvaluationDetail = {
+  set: { id: string; job_id: string; job_title: string; name: string; k: number; provenance: string; created_at: string };
+  labels: { id: string; candidate_id: string; full_name: string; email: string; outcome: string; group_label: string | null }[];
+  run: EvaluationRun | null;
+};
+
+export type EvaluationImport = {
+  set_id: string;
+  job_id: string;
+  name: string;
+  k: number;
+  labels: number;
+  unmatched: string[];
+  replaced: boolean;
+};
+
+/** The export is a file, not JSON, so it cannot go through request(). */
+export async function evaluationCsv(runId: string): Promise<string> {
+  const token = sessionToken();
+  const response = await fetch(apiUrl(`/evaluations/runs/${runId}/export`), {
+    credentials: "include",
+    headers: token ? { authorization: `Bearer ${token}` } : {},
+  });
+  if (!response.ok) throw new ApiError(`export failed: ${response.status}`, response.status);
+  return response.text();
+}
+
 export const api = {
   session: () => request<Session>("/auth/session"),
   login: (email: string, password: string) =>
@@ -471,4 +605,27 @@ export const extended = {
       { method: "POST", body: JSON.stringify({ items }) },
     ),
   deleteCandidate: (id: string) => request<void>(`/candidates/${id}`, { method: "DELETE" }),
+  evaluations: (jobId?: string) =>
+    request<EvaluationSet[]>(`/evaluations${jobId ? `?job_id=${jobId}` : ""}`),
+  evaluation: (setId: string) => request<EvaluationDetail>(`/evaluations/${setId}`),
+  importEvaluation: (body: {
+    job_id: string;
+    name: string;
+    k: number;
+    provenance?: string;
+    replace?: boolean;
+    labels: { email: string; outcome: string; group?: string }[];
+  }) => request<EvaluationImport>("/evaluations", { method: "POST", body: JSON.stringify(body) }),
+  runEvaluation: (setId: string) =>
+    request<EvaluationRun>(`/evaluations/${setId}/run`, { method: "POST" }),
+  reproduceEvaluation: (runId: string) =>
+    request<{
+      run_id: string;
+      matches: boolean;
+      recorded_input_hash: string;
+      recomputed_input_hash: string;
+      recorded_result_hash: string;
+      recomputed_result_hash: string;
+      checked_at: string;
+    }>(`/evaluations/runs/${runId}/reproduce`, { method: "POST" }),
 };

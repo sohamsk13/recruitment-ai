@@ -1,0 +1,36 @@
+{
+  "name": "Payments round, November (synthetic)",
+  "k": 8,
+  "provenance": "Hand-labelled from the resume text against the requisition's must-haves, before the ranking was run. Synthetic pool: this is a worked example, not a real hiring outcome, and it is deliberately not derived from the demo's own stages.",
+  "notes": [
+    "Same shape the import endpoint accepts: job_id is supplied by whoever imports it, so this file can be posted as-is with a job_id added.",
+    "group is optional. It is stored only on the labelled set, never on the candidate and never read by the scorer.",
+    "k is 8 because that is the interview slate this round used; with 10 known positives, two of them must fall below the cut."
+  ],
+  "labels": [
+    { "email": "priya.nair@example.com", "outcome": "shortlisted", "group": "A" },
+    { "email": "arjun.mehta@example.com", "outcome": "shortlisted", "group": "B" },
+    { "email": "sneha.kulkarni@example.com", "outcome": "shortlisted", "group": "A" },
+    { "email": "rahul.deshpande@example.com", "outcome": "shortlisted", "group": "B" },
+    { "email": "aditya.rane@example.com", "outcome": "shortlisted", "group": "A" },
+    { "email": "meera.iyer@example.com", "outcome": "rejected", "group": "B" },
+    { "email": "karan.shah@example.com", "outcome": "shortlisted", "group": "A" },
+    { "email": "divya.raghavan@example.com", "outcome": "hired", "group": "B" },
+    { "email": "nikhil.joshi@example.com", "outcome": "rejected", "group": "A" },
+    { "email": "aishwarya.patil@example.com", "outcome": "shortlisted", "group": "B" },
+    { "email": "vikram.singh@example.com", "outcome": "shortlisted", "group": "A" },
+    { "email": "tanvi.bhatt@example.com", "outcome": "rejected", "group": "B" },
+    { "email": "rohan.kulkarni@example.com", "outcome": "rejected", "group": "A" },
+    { "email": "ananya.rao@example.com", "outcome": "rejected", "group": "B" },
+    { "email": "siddharth.menon@example.com", "outcome": "rejected", "group": "A" },
+    { "email": "isha.verma@example.com", "outcome": "rejected", "group": "B" },
+    { "email": "manav.gupta@example.com", "outcome": "rejected", "group": "A" },
+    { "email": "pooja.shetty@example.com", "outcome": "rejected", "group": "B" },
+    { "email": "farhan.qureshi@example.com", "outcome": "rejected", "group": "A" },
+    { "email": "neha.kapoor@example.com", "outcome": "rejected", "group": "B" },
+    { "email": "sameer.joshi@example.com", "outcome": "rejected", "group": "A" },
+    { "email": "lakshmi.narayanan@example.com", "outcome": "shortlisted", "group": "B" },
+    { "email": "kabir.malhotra@example.com", "outcome": "rejected", "group": "A" },
+    { "email": "ritika.bose@example.com", "outcome": "rejected", "group": "B" }
+  ]
+}
