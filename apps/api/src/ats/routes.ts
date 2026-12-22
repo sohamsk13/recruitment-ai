@@ -305,7 +305,7 @@ export async function registerAts(app: FastifyInstance): Promise<void> {
       }>(
         `select quote, strength, document_id, start_offset, end_offset
            from evidence where candidate_id = $1
-          order by (strength = 'production') desc, confidence desc limit 3`,
+          order by (strength = 'production') desc, confidence desc, start_offset asc, document_id asc limit 3`,
         [candidate.candidate_id],
       );
       entries.push({
@@ -346,15 +346,19 @@ export async function registerAts(app: FastifyInstance): Promise<void> {
       throw Object.assign(new Error("no candidate has been scored on this requisition yet"), { statusCode: 422 });
     }
 
-    // The key is derived from what is being pushed, so pressing the button twice
-    // is the same push, and changing the shortlist is a new one.
-    const key = `shortlist:${body.job_id}:${fingerprint(entries.map((entry) => [entry.email, entry.score])).slice(0, 16)}`;
+    // The key is derived from who is being pushed and their scores, so pressing
+    // the button twice is the same push and a changed shortlist is a new one.
+    // The conflict check fingerprints the same fields: a quote that comes back
+    // differently ordered is not a different shortlist, and calling it one turns
+    // a retry into an error after the customer's ATS already has the push.
+    const entriesFingerprint = fingerprint(entries.map((entry) => [entry.email, entry.score]));
+    const key = `shortlist:${body.job_id}:${entriesFingerprint.slice(0, 16)}`;
     const claimed = await beginPush({
       orgId: organisation.id,
       connectionId: connection.id,
       kind: "shortlist",
       key,
-      fingerprint: fingerprint({ requisitionId: link.provider_job_id, entries }),
+      fingerprint: entriesFingerprint,
     });
     if (claimed.kind === "conflict") {
       throw Object.assign(

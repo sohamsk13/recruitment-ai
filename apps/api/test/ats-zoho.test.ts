@@ -28,6 +28,9 @@ type MockState = {
   associateFailures: number;
   candidates: Map<string, string>;
   associations: Set<string>;
+  /** Zoho's search index can lag a create it has just accepted; these make the
+   * next search answer "nothing found" even though the record exists. */
+  searchMisses: number;
 };
 
 const state: MockState = {
@@ -40,6 +43,7 @@ const state: MockState = {
   associateFailures: 0,
   candidates: new Map(),
   associations: new Set(),
+  searchMisses: 0,
 };
 
 let server: Server;
@@ -100,15 +104,29 @@ beforeAll(async () => {
           }],
         });
       }
+      // The documented search is criteria=Email:equals:<address>; a bare
+      // ?email= parameter is ignored by Zoho, so this mock ignores it too.
       if (url.pathname === "/recruit/v2/Candidates/search") {
-        const email = url.searchParams.get("email") ?? "";
-        const id = state.candidates.get(email);
+        const criteria = url.searchParams.get("criteria") ?? "";
+        const match = /^Email:equals:(.+)$/.exec(criteria);
+        if (!match) return json(response, 400, { code: "INVALID_QUERY", message: "invalid criteria" });
+        if (state.searchMisses > 0) {
+          state.searchMisses -= 1;
+          return json(response, 200, { data: [] });
+        }
+        const id = state.candidates.get(match[1]);
         return json(response, 200, id ? { data: [{ id }] } : { data: [] });
       }
       if (url.pathname === "/recruit/v2/Candidates" && request.method === "POST") {
         state.candidateCalls += 1;
         const body = JSON.parse(raw || "{}") as { data?: { Email?: string }[] };
         const email = body.data?.[0]?.Email ?? "";
+        // Zoho refuses a second candidate with an address it already holds.
+        if (state.candidates.has(email)) {
+          return json(response, 202, {
+            data: [{ code: "DUPLICATE_DATA", message: "An existing record with the same Email has been found.", status: "error" }],
+          });
+        }
         const id = `900${state.candidateCalls}`;
         state.candidates.set(email, id);
         return json(response, 201, { data: [{ code: "SUCCESS", details: { id } }] });
@@ -163,6 +181,7 @@ function reset() {
   state.associateFailures = 0;
   state.candidates.clear();
   state.associations.clear();
+  state.searchMisses = 0;
 }
 
 describe("reading requisitions", () => {
@@ -226,6 +245,57 @@ describe("pushing a shortlist", () => {
     expect(state.candidateCalls).toBe(1); // found by email, not created again
     expect(retried[0].created).toBe(false);
     expect(retried[0].associated).toBe(true);
+  });
+
+  it("finds the candidate Zoho already holds through its documented search", async () => {
+    reset();
+    const zoho = provider();
+    const entries = [
+      { email: "d@example.test", fullName: "Devika Menon", score: 88, summary: "cited", citations: [] },
+    ];
+    // Someone added this person in Zoho before we ever pushed: a push must
+    // attach to that record, not fail on Zoho's duplicate rule.
+    state.candidates.set("d@example.test", "5001");
+    const outcomes = await zoho.pushShortlist({ requisitionId: "4001", idempotencyKey: "k3", entries });
+    expect(state.candidateCalls).toBe(0);
+    expect(outcomes[0].providerId).toBe("5001");
+    expect(outcomes[0].created).toBe(false);
+    expect(outcomes[0].associated).toBe(true);
+  });
+});
+
+describe("pushing a decision", () => {
+  const candidate = { email: "e@example.test", fullName: "Eshan Patel" };
+
+  it("reuses the candidate the shortlist already created", async () => {
+    reset();
+    const zoho = provider();
+    state.candidates.set("e@example.test", "6001");
+    const outcome = await zoho.pushDecision({
+      requisitionId: "4001", idempotencyKey: "d1", candidate,
+      decision: "shortlist", reason: "strong backend evidence", score: 88,
+    });
+    expect(state.candidateCalls).toBe(0);
+    expect(outcome.providerId).toBe("6001");
+    expect(outcome.created).toBe(false);
+    expect(outcome.associated).toBe(true);
+  });
+
+  it("uses the record Zoho points at when it refuses a duplicate", async () => {
+    reset();
+    const zoho = provider();
+    // The candidate exists, but the search misses it the way a lagging index
+    // does, so our create runs and Zoho answers DUPLICATE_DATA.
+    state.candidates.set("e@example.test", "6002");
+    state.searchMisses = 1;
+    const outcome = await zoho.pushDecision({
+      requisitionId: "4001", idempotencyKey: "d2", candidate,
+      decision: "hold", reason: null, score: null,
+    });
+    expect(state.candidateCalls).toBe(1);
+    expect(outcome.providerId).toBe("6002");
+    expect(outcome.created).toBe(false);
+    expect(outcome.associated).toBe(true);
   });
 });
 

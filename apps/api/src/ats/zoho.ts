@@ -227,13 +227,32 @@ export class ZohoRecruitProvider implements AtsProvider {
   }
 
   // -------------------------------------------------------------- candidates
-  /** Zoho's own duplicate rule is the authority; this asks before it writes. */
+  /** Zoho's own duplicate rule is the authority; this asks before it writes.
+   *
+   * The search is the documented one: a `criteria` clause, not a bare
+   * `?email=` parameter, which Zoho ignores (so the old shape always answered
+   * "nothing found" and every push tried to create a duplicate).
+   */
   private async findCandidate(email: string): Promise<string | null> {
+    const criteria = encodeURIComponent(`Email:equals:${email}`);
     const payload = await this.send<{ data?: { id?: string }[] }>(
-      `/Candidates/search?email=${encodeURIComponent(email)}&per_page=1`,
+      `/Candidates/search?criteria=${criteria}&per_page=1`,
     );
     const found = payload.data?.[0]?.id;
     return found ? String(found) : null;
+  }
+
+  /** Zoho refused a create because it already holds this address. The record is
+   * there even if our search just missed it (their index lags a write), so ask
+   * again once and use it rather than failing the push. */
+  private static refusedAsDuplicate(error: unknown): boolean {
+    return error instanceof Error && error.message.includes("DUPLICATE_DATA");
+  }
+
+  private async existingAfterDuplicate(email: string, error: unknown): Promise<string | null> {
+    if (!ZohoRecruitProvider.refusedAsDuplicate(error)) return null;
+    const found = await this.findCandidate(email);
+    return found;
   }
 
   private async createCandidate(entry: ShortlistEntry): Promise<string> {
@@ -285,7 +304,18 @@ export class ZohoRecruitProvider implements AtsProvider {
     const outcomes: PushOutcome[] = [];
     for (const entry of request.entries) {
       const existing = await this.findCandidate(entry.email);
-      const providerId = existing ?? (await this.createCandidate(entry));
+      let providerId = existing;
+      let created = false;
+      if (!providerId) {
+        try {
+          providerId = await this.createCandidate(entry);
+          created = true;
+        } catch (error) {
+          const found = await this.existingAfterDuplicate(entry.email, error);
+          if (!found) throw error;
+          providerId = found;
+        }
+      }
       const associated = await this.associate(
         providerId,
         request.requisitionId,
@@ -294,7 +324,7 @@ export class ZohoRecruitProvider implements AtsProvider {
       outcomes.push({
         email: entry.email,
         providerId,
-        created: !existing,
+        created,
         associated,
         note: associated ? null : "Zoho did not confirm the association",
       });
@@ -304,13 +334,24 @@ export class ZohoRecruitProvider implements AtsProvider {
 
   async pushDecision(request: DecisionRequest): Promise<PushOutcome> {
     const existing = await this.findCandidate(request.candidate.email);
-    const providerId = existing ?? (await this.createCandidate({
-      email: request.candidate.email,
-      fullName: request.candidate.fullName,
-      score: request.score ?? 0,
-      summary: `Decision: ${request.decision}${request.reason ? ` (${request.reason})` : ""}`,
-      citations: [],
-    }));
+    let providerId = existing;
+    let created = false;
+    if (!providerId) {
+      try {
+        providerId = await this.createCandidate({
+          email: request.candidate.email,
+          fullName: request.candidate.fullName,
+          score: request.score ?? 0,
+          summary: `Decision: ${request.decision}${request.reason ? ` (${request.reason})` : ""}`,
+          citations: [],
+        });
+        created = true;
+      } catch (error) {
+        const found = await this.existingAfterDuplicate(request.candidate.email, error);
+        if (!found) throw error;
+        providerId = found;
+      }
+    }
     const comment = [
       `Attest decision: ${request.decision}`,
       request.reason ? `reason: ${request.reason}` : null,
@@ -323,7 +364,7 @@ export class ZohoRecruitProvider implements AtsProvider {
     return {
       email: request.candidate.email,
       providerId,
-      created: !existing,
+      created,
       associated,
       note: associated ? null : "Zoho did not confirm the association",
     };

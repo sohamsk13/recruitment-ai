@@ -274,6 +274,65 @@ describe("pushing a shortlist", () => {
     expect((history.json() as { pushes: unknown[] }).pushes.length).toBe(1);
   });
 
+  it("replays the same shortlist when only the citations around it changed", async () => {
+    // The key is derived from who is on the shortlist and their scores. A quote
+    // that comes back in a different order, or a re-quoted span, must not turn a
+    // retry into a conflict: the push already reached the customer's ATS.
+    const admin = await signup("ats-replay-quotes");
+    const connection = (await connect(admin.token)).json() as { connection: { id: string } };
+    const imported = await app.inject({
+      method: "POST",
+      url: `/api/ats/${connection.connection.id}/import`,
+      headers: { authorization: `Bearer ${admin.token}` },
+      payload: { provider_job_id: "4001" },
+    });
+    const jobId = (imported.json() as { job_id: string }).job_id;
+
+    const candidate = await row<{ id: string }>(
+      "insert into candidates (org_id, full_name, email) values ($1, $2, $3) returning id",
+      [admin.orgId, "Meera Joshi", `meera-${stamp}@example.test`],
+    );
+    const document = await row<{ id: string }>(
+      "insert into documents (candidate_id, filename, mime_type, text) values ($1, 'cv.txt', 'text/plain', $2) returning id",
+      [candidate!.id, "Java and Spring Boot in production."],
+    );
+    await rows(
+      `insert into evidence (org_id, candidate_id, document_id, slug, quote, start_offset, end_offset, strength, confidence)
+       values ($1, $2, $3, 'java', 'Java', 0, 4, 'production', 0.9)`,
+      [admin.orgId, candidate!.id, document!.id],
+    );
+    await rows(
+      `insert into candidate_scores (org_id, job_id, candidate_id, score, rank, summary, evidence_count)
+       values ($1, $2, $3, 90, 1, 'Evidences 9 of 10 must-haves.', 1)`,
+      [admin.orgId, jobId, candidate!.id],
+    );
+
+    const first = await app.inject({
+      method: "POST",
+      url: `/api/ats/${connection.connection.id}/shortlist`,
+      headers: { authorization: `Bearer ${admin.token}` },
+      payload: { job_id: jobId, limit: 1 },
+    });
+    expect(first.statusCode).toBe(200);
+    const createdCount = mock.candidateCalls;
+
+    // The same person, the same score, a different (still verbatim) span.
+    await rows("update evidence set quote = $2, start_offset = 9, end_offset = 20 where candidate_id = $1", [
+      candidate!.id,
+      "Spring Boot",
+    ]);
+
+    const second = await app.inject({
+      method: "POST",
+      url: `/api/ats/${connection.connection.id}/shortlist`,
+      headers: { authorization: `Bearer ${admin.token}` },
+      payload: { job_id: jobId, limit: 1 },
+    });
+    expect(second.statusCode).toBe(200);
+    expect((second.json() as { replayed: boolean }).replayed).toBe(true);
+    expect(mock.candidateCalls).toBe(createdCount);
+  });
+
   it("refuses a requisition that is not linked to the ATS", async () => {
     const admin = await signup("ats-unlinked");
     const connection = (await connect(admin.token)).json() as { connection: { id: string } };
