@@ -17,6 +17,7 @@ import {
   type SessionUser,
 } from "./auth.js";
 import { audit, DATABASE_URL, pool, row, rows } from "./db.js";
+import { registerAts } from "./ats/routes.js";
 import { registerEvaluation } from "./evaluation.js";
 import { registerExtended } from "./extended.js";
 import { actorFor, recordUploader } from "./ownership.js";
@@ -838,6 +839,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
   await registerExtended(app);
   await registerEvaluation(app);
+  await registerAts(app);
 
   return app;
 }

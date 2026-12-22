@@ -434,6 +434,62 @@ export async function evaluationCsv(runId: string): Promise<string> {
   return response.text();
 }
 
+// ------------------------------------------------------------------- ATS
+// A connection never carries a credential in either direction: the API answers
+// with the provider, the label, the status and the last error.
+export type AtsConnection = {
+  id: string;
+  provider: "zoho_recruit";
+  label: string;
+  data_centre: string;
+  account_domain: string | null;
+  status: "connected" | "error" | "revoked";
+  last_error: string | null;
+  connected_at: string;
+  last_checked_at: string | null;
+};
+
+export type AtsOverview = {
+  secrets_configured: boolean;
+  providers: { name: string; label: string; data_centres: string[]; fields: string[] }[];
+  connections: AtsConnection[];
+};
+
+export type AtsRequisition = {
+  id: string;
+  title: string;
+  status: string | null;
+  department: string | null;
+  positions: number | null;
+};
+
+export type AtsOutcome = {
+  email: string;
+  providerId: string | null;
+  created: boolean;
+  associated: boolean;
+  note: string | null;
+};
+
+export type AtsPushResult = { replayed: boolean; push_id: string; outcomes: AtsOutcome[] };
+
+export type AtsLink = {
+  job_id: string;
+  provider_job_id: string;
+  provider_title: string | null;
+  title: string;
+  synced_at: string;
+};
+
+export type AtsPush = {
+  id: string;
+  kind: "shortlist" | "decision";
+  status: "pending" | "succeeded" | "failed";
+  attempts: number;
+  error: string | null;
+  created_at: string;
+};
+
 export const api = {
   session: () => request<Session>("/auth/session"),
   login: (email: string, password: string) =>
@@ -605,6 +661,30 @@ export const extended = {
       { method: "POST", body: JSON.stringify({ items }) },
     ),
   deleteCandidate: (id: string) => request<void>(`/candidates/${id}`, { method: "DELETE" }),
+  ats: () => request<AtsOverview>("/ats"),
+  atsConnect: (body: {
+    client_id: string;
+    client_secret: string;
+    refresh_token: string;
+    data_centre: string;
+    label?: string;
+  }) => request<{ connection: AtsConnection; visible_requisitions: number }>("/ats/zoho/connect", {
+    method: "POST",
+    body: JSON.stringify(body),
+  }),
+  atsDisconnect: (id: string) =>
+    request<{ disconnected: boolean; revoked_at_provider: boolean }>(`/ats/${id}/disconnect`, { method: "POST" }),
+  atsRequisitions: (id: string) => request<{ requisitions: AtsRequisition[] }>(`/ats/${id}/requisitions`),
+  atsImport: (id: string, body: { provider_job_id: string; title?: string }) =>
+    request<{ job_id: string; imported: boolean }>(`/ats/${id}/import`, { method: "POST", body: JSON.stringify(body) }),
+  atsShortlist: (id: string, body: { job_id: string; limit?: number }) =>
+    request<AtsPushResult>(`/ats/${id}/shortlist`, { method: "POST", body: JSON.stringify(body) }),
+  atsDecision: (
+    id: string,
+    body: { job_id: string; candidate_id: string; decision: "shortlist" | "hold" | "reject"; reason?: string },
+  ) => request<AtsPushResult>(`/ats/${id}/decision`, { method: "POST", body: JSON.stringify(body) }),
+  atsPushes: (id: string) => request<{ pushes: AtsPush[] }>(`/ats/${id}/pushes`),
+  atsLinks: (id: string) => request<{ links: AtsLink[] }>(`/ats/${id}/links`),
   evaluations: (jobId?: string) =>
     request<EvaluationSet[]>(`/evaluations${jobId ? `?job_id=${jobId}` : ""}`),
   evaluation: (setId: string) => request<EvaluationDetail>(`/evaluations/${setId}`),

@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { Check } from "lucide-react";
 
+import AtsPanel from "../components/AtsPanel";
 import PageHeader from "../components/PageHeader";
 import { Pill } from "../components/ui";
 import { api, apiUrl, extended } from "../lib/api";
@@ -70,6 +71,12 @@ export default function Settings() {
             </Row>
           </div>
         </Section>
+
+        <div className="col-span-2">
+          <Section title="Applicant tracking system" note="Zoho Recruit">
+            <AtsPanel />
+          </Section>
+        </div>
 
         <div className="col-span-2">
           <Section title="Policy" note="what the product will and will not do">
