@@ -141,9 +141,19 @@ beforeAll(async () => {
         const key = `${body.data?.[0]?.ids?.[0]}:${body.data?.[0]?.jobids?.[0]}`;
         const already = state.associations.has(key);
         state.associations.add(key);
-        return json(response, 200, {
-          data: [{ code: already ? "ALREADY_ASSOCIATED" : "SUCCESS", message: already ? "already associated" : "associated" }],
-        });
+        // Zoho's real answer to a second associate: code FAILURE, message
+        // "invalid data", with ALREADY_ASSOCIATED nested in details.error.
+        if (already) {
+          return json(response, 200, {
+            data: [{
+              code: "FAILURE",
+              details: { jobid: body.data?.[0]?.jobids?.[0], ids: "[]", error: [{ code: "ALREADY_ASSOCIATED", details: { id: body.data?.[0]?.ids?.[0] }, message: "candidate already associated this job", status: "error" }] },
+              message: "invalid data",
+              status: "error",
+            }],
+          });
+        }
+        return json(response, 200, { data: [{ code: "SUCCESS", message: "associated" }] });
       }
       return json(response, 404, { code: "NOT FOUND" });
     });

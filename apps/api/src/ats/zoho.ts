@@ -143,6 +143,29 @@ export class ZohoRecruitProvider implements AtsProvider {
     return Math.min(MAX_WAIT_MS, 500 * 2 ** attempt);
   }
 
+  /** The codes Zoho can put in a 200 body that mean the write did what we asked.
+   * A second associate is the one that matters: Zoho answers code FAILURE,
+   * message "invalid data", with the real reason nested in details.error[].code
+   * as ALREADY_ASSOCIATED. Reading only the top-level code turns a harmless
+   * retry into a failed push. */
+  private static codesIn(payload: {
+    code?: string;
+    data?: { code?: string; details?: Record<string, unknown> }[];
+  }): string[] {
+    const codes: string[] = [];
+    if (payload.code) codes.push(payload.code);
+    for (const item of payload.data ?? []) {
+      if (item.code) codes.push(item.code);
+      const nested = item.details?.error;
+      if (Array.isArray(nested)) {
+        for (const entry of nested as { code?: string }[]) {
+          if (entry?.code) codes.push(entry.code);
+        }
+      }
+    }
+    return codes;
+  }
+
   private async send<T>(path: string, init: RequestInit = {}, attempt = 0): Promise<T> {
     const token = await this.token();
     const response = await this.options.fetchImpl(`${this.apiBase}${path}`, {
@@ -185,7 +208,9 @@ export class ZohoRecruitProvider implements AtsProvider {
       await this.token(true);
       return this.send<T>(path, init, attempt + 1);
     }
-    if (!response.ok || (code && code !== "SUCCESS" && code !== "ALREADY_ASSOCIATED")) {
+    const codes = ZohoRecruitProvider.codesIn(payload);
+    const acceptable = codes.length === 0 || codes.includes("SUCCESS") || codes.includes("ALREADY_ASSOCIATED");
+    if (!response.ok || !acceptable) {
       throw new AtsRequestError(
         `Zoho answered ${response.status}${code ? ` ${code}` : ""}: ${
           payload.data?.[0]?.message ?? payload.message ?? "no message"
@@ -294,10 +319,10 @@ export class ZohoRecruitProvider implements AtsProvider {
         }),
       },
     );
-    const code = payload.data?.[0]?.code;
     // ALREADY_ASSOCIATED is the answer a retry gets, and it is the outcome we
     // wanted: the person is on the requisition exactly once.
-    return code === "SUCCESS" || code === "ALREADY_ASSOCIATED";
+    const codes = ZohoRecruitProvider.codesIn(payload);
+    return codes.includes("SUCCESS") || codes.includes("ALREADY_ASSOCIATED");
   }
 
   async pushShortlist(request: PushRequest & { entries: ShortlistEntry[] }): Promise<PushOutcome[]> {
