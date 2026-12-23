@@ -64,12 +64,16 @@ export default function Login() {
         >
           <div>
             <label htmlFor="email" className="label mb-1 block">
-              Email
+              Username
             </label>
             <input
               id="email"
               name="email"
-              type="email"
+              type="text"
+              inputMode="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               autoComplete="username"
               required
               value={email}
