@@ -153,8 +153,19 @@ export function sessionCookie(token: string, secure: boolean): string {
   return flags.join("; ");
 }
 
-export function clearedCookie(): string {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+/** The clear must carry the same SameSite and Secure as the cookie it replaces.
+ * On the hosted instance the session cookie is SameSite=None; Secure, and a
+ * browser refuses a Lax clear arriving from another site, which is exactly the
+ * cockpit-to-API hop: the session would survive the sign out. */
+export function clearedCookie(secure: boolean): string {
+  return [
+    `${SESSION_COOKIE}=`,
+    "Path=/",
+    "HttpOnly",
+    `SameSite=${secure ? "None" : "Lax"}`,
+    "Max-Age=0",
+    ...(secure ? ["Secure"] : []),
+  ].join("; ");
 }
 
 export async function userForToken(token: string | undefined): Promise<SessionUser | null> {

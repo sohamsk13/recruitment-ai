@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { buildApp } from "../src/app.js";
-import { hashPassword, readSession, sessionCookie, signSession, verifyPassword } from "../src/auth.js";
+import { clearedCookie, hashPassword, readSession, sessionCookie, signSession, verifyPassword } from "../src/auth.js";
 import { pool, row, rows } from "../src/db.js";
 
 const PASSWORD = "correct-horse-battery-staple";
@@ -49,6 +49,24 @@ describe("password hashing", () => {
 });
 
 describe("cookie flags", () => {
+  // A browser matches a clearing cookie to the one it replaces by name, domain
+  // and path, but it will only store the clear when the attributes let that
+  // response set a cookie at all. On the hosted instance the session cookie is
+  // SameSite=None; Secure, so a Lax clear from the API's own hostname is
+  // refused and the session survives a sign out. The two must agree.
+  it("clears with the same SameSite and Secure as the cookie it replaces", () => {
+    for (const secure of [true, false]) {
+      const set = sessionCookie("token", secure);
+      const clear = clearedCookie(secure);
+      const attribute = (cookie: string) => cookie.split(";").map((part) => part.trim())
+        .filter((part) => part.startsWith("SameSite=") || part === "Secure");
+      expect(attribute(clear)).toEqual(attribute(set));
+      expect(clear).toContain("Max-Age=0");
+      expect(clear).toContain("Path=/");
+      expect(clear).toContain("HttpOnly");
+    }
+  });
+
   it("uses SameSite=None with Secure on a hosted instance, Lax locally", () => {
     const hosted = sessionCookie("token", true);
     expect(hosted).toContain("SameSite=None");
