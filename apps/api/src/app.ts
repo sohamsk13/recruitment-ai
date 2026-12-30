@@ -397,7 +397,7 @@ export async function buildApp(): Promise<FastifyInstance> {
   });
 
   app.post("/api/auth/logout", async (_request, reply) => {
-    reply.header("set-cookie", clearedCookie());
+    reply.header("set-cookie", clearedCookie(hosted));
     return { ok: true };
   });
 
